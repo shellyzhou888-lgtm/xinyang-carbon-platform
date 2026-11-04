@@ -1,4 +1,5 @@
 # 本地工具日志与临时文件
+.mineru/
 .statamcp/
 .playwright-mcp/
 ~$*

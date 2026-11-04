@@ -1,0 +1,4 @@
+mineru-open-mcp==1.0.22
+fastmcp==4.1.6
+mcp==2.3.0
+mineru-open-sdk==0.2.5
