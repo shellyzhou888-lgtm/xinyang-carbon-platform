@@ -50,10 +50,10 @@ export default async function Energy({ searchParams }: { searchParams: Promise<{
   const energyBudget = extended?.budget.find(row => row.kind === "energy");
   const prevMonthly = monthlyByYear[twinYears.indexOf(year - 1)] ?? [];
   const link = ([key, label]: readonly [string, string]) => ({ key, label, href: `/energy?year=${year}&tab=${key}` });
-  const tabs = <BusinessNavigation id="energy" active={tab} items={TABS.map(link)} />;
+  const tabs = <BusinessNavigation id="energy" active={tab} items={[...TABS.map(link), {key:"meter",label:"计量管理",href:`/portal?section=energy&tab=meter&year=${year}`}]} />;
 
   return <div className={`analysis-workspace energy-workspace ${tab === "consumption" ? "consumption-workspace" : tab === "renewable" ? "energy-detail-workspace" : tab === "intensity" ? "screen-board intensity-workspace" : "screen-board"} tone-energy`}>
-    <PageHeading eyebrow={`ENERGY MANAGEMENT · ${year} 年度`} title="能源管理" description={DESCRIPTIONS[tab]} />
+    <PageHeading eyebrow={`ENERGY MANAGEMENT · ${year} 年度`} title="能源管理" description={DESCRIPTIONS[tab]} ><MoreLink href={`/portal?section=energy&tab=report&year=${year}`}> 能耗报表</MoreLink></PageHeading>
     <DataError error={error} />
     <div className="kpi-grid">
       <KpiCard featured label={`${year} 年综合能耗`} value={data?.tce} unit="tce" digits={0} tone="energy" previous={annual(year - 1)?.tce} spark={monthly.map((row) => row.tce)} foot="同比上年 · 月度走势" />

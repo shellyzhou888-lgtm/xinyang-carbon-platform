@@ -19,7 +19,7 @@ export default async function DataManagement({ searchParams }: { searchParams: P
   const factors = data?.factors.reduce((total, row) => total + Number(row.records), 0) ?? null;
 
   return <div className="fit-screen">
-    <PageHeading eyebrow="DATA MANAGEMENT" title="数据管理" description="集中查看数据接入、来源覆盖与核算因子，保持每项数据可追溯。" />
+    <PageHeading eyebrow="DATA MANAGEMENT" title="数据管理" description="集中查看数据接入、来源覆盖与核算因子，保持每项数据可追溯。" ><MoreLink href={`/portal?section=admin&tab=task&year=${year}`}> 填报审核</MoreLink><MoreLink href={`/portal?section=admin&tab=account&year=${year}`}> 企业账号</MoreLink><MoreLink href={`/portal?section=admin&tab=report&year=${year}`}> 报表中心</MoreLink></PageHeading>
     <DataError error={error} />
     <div className="stats-row">
       <Stat label="能源活动记录（当前版本）" value={records} unit="条" digits={0} tone="energy" />

@@ -9,6 +9,10 @@ export default function LoginForm({ next, configured }: { next: string; configur
   const [show, setShow] = useState(false);
   return (
     <form action={action} className="login-form">
+      <div className="portal-choice" role="group" aria-label="管理身份">
+        <label><input type="radio" name="mode" value="park" defaultChecked={!next.startsWith("/portal")} />园区管理端</label>
+        <label><input type="radio" name="mode" value="company" defaultChecked={next.startsWith("/portal")} />企业管理端</label>
+      </div>
       <input type="hidden" name="next" value={next} />
       <label className="field">
         <span>账号</span>

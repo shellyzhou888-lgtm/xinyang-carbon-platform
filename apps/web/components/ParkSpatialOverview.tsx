@@ -284,6 +284,7 @@ export default function ParkSpatialOverview({ year, ranking = EMPTY_RANKING, met
 
     <div className="map-bottom">
       <div className="map-tools glass" role="group" aria-label="地图工具">
+        <Link className="op-map" href={`/portal?section=home&tab=report&year=${year}`}>综合报告</Link>
         <button type="button" aria-pressed={listOpen} onClick={() => setListOpen((open) => !open)}><IconSearch />企业</button>
         <button type="button" aria-pressed={satellite} onClick={() => setSatellite((current) => !current)}><IconLayers />{satellite ? "卫星" : "矢量"}</button>
         <button type="button" aria-pressed={pitched} onClick={() => setPitched((current) => !current)}>3D</button>
@@ -330,7 +331,7 @@ function EnterpriseDetail({ feature, year, logo, metric, intensity, honors, onCl
     </div>
     {honors.length > 0 && <ul className="trophy-list compact">{honors.map((honor, index) => <li key={index}><HonorIcon kind={honor.kind} size={18} /><span>{honor.title}</span>{honorLevel(honor.title) && !honor.title.includes(honorLevel(honor.title)) && <em>{honorLevel(honor.title)}</em>}</li>)}</ul>}
     <p className="detail-address">{feature.properties.address}</p>
-    <footer><Link className="more-link" href={`/enterprises?year=${year}`}>企业名录</Link><Link className="more-link" href={`/energy?year=${year}`}>能源管理</Link></footer>
+    <footer><Link className="more-link" href={`/portal?section=enterprises&tab=profile&org=${feature.properties.code}&year=${year}`}>企业档案</Link><Link className="more-link" href={`/enterprises?year=${year}`}>企业名录</Link><Link className="more-link" href={`/energy?year=${year}`}>能源管理</Link></footer>
   </motion.aside>;
 }
 

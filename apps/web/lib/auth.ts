@@ -1,9 +1,5 @@
-/**
- * Minimal signed-cookie session for the local demo deployment.
- * Works in both the Node runtime and proxy.ts: Web Crypto only, no Node-specific modules.
- * The account comes from AUTH_USERNAME / AUTH_PASSWORD and the signing key from AUTH_SECRET,
- * all in the git-ignored apps/web/.env.local. A real multi-user deployment should replace this with a user table.
- */
+/** Signed sessions. Enterprise membership is rechecked on database access. */
+
 export const SESSION_COOKIE = "xy_session";
 export const SESSION_HOURS = 12;
 
@@ -11,7 +7,7 @@ const encoder = new TextEncoder();
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-export type Session = { user: string; exp: number };
+export type Session = { user: string; org?: string; revision?: number; exp: number };
 
 export function authConfigured() {
   return Boolean(process.env.AUTH_SECRET && process.env.AUTH_USERNAME && process.env.AUTH_PASSWORD);
@@ -36,8 +32,8 @@ export async function checkCredentials(user: string, password: string) {
   return u && p;
 }
 
-export async function createSession(user: string) {
-  const payload = b64url(encoder.encode(JSON.stringify({ user, exp: Date.now() + SESSION_HOURS * 3600_000 } satisfies Session)));
+export async function createSession(user: string, company?: { org:string; revision:number }) {
+  const payload = b64url(encoder.encode(JSON.stringify({ user, ...company, exp: Date.now() + SESSION_HOURS * 3600_000 } satisfies Session)));
   return `${payload}.${b64url(await hmac(payload))}`;
 }
 
@@ -48,7 +44,7 @@ export async function readSession(token: string | undefined): Promise<Session | 
   if (!(await same(signature, b64url(await hmac(payload))))) return null;
   try {
     const session = JSON.parse(new TextDecoder().decode(fromB64url(payload))) as Session;
-    return session.exp > Date.now() ? session : null;
+    return session.exp > Date.now() && (session.org || session.user===process.env.AUTH_USERNAME) ? session : null;
   } catch {
     return null;
   }
@@ -56,5 +52,5 @@ export async function readSession(token: string | undefined): Promise<Session | 
 
 /** Only same-site relative paths are accepted as the post-login destination. */
 export function safeNext(value: unknown) {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/login") ? value : "/";
+  return typeof value === "string" && value.startsWith("/") && !value.includes("\\") && !value.startsWith("//") && !value.startsWith("/login") ? value : "/";
 }

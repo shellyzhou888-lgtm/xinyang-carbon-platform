@@ -2236,3 +2236,18 @@ tbody tr:nth-child(even) td { background: var(--surface-2); }
   .consumption-workspace .stat-strip { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .consumption-workspace .stat-strip > div { border: 0; padding: 0; }
 }
+
+/* Shared sign-in switch and map shortcut */
+.portal-choice {display:flex;gap:4px;padding:4px;border-radius:24px;background:var(--surface-3)}
+.portal-choice label {position:relative;flex:1;text-align:center;border-radius:22px;cursor:pointer;font-size:14px;color:var(--text-2);padding:10px;transition:background .2s}
+.portal-choice input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.portal-choice label:has(:checked) {background:var(--accent);color:var(--accent-ink);font-weight:650}
+.portal-choice label:focus-within {outline:2px solid var(--info)}
+.map-tools .op-map {display:inline-flex;align-items:center;padding:0 10px;color:var(--accent);font-size:13px;white-space:nowrap}
+.park-updates {position:absolute;z-index:7;bottom:112px;left:50%;transform:translateX(-50%);max-width:calc(100% - 740px);border-radius:18px;color:var(--text);font-size:13px}
+.park-updates summary {padding:10px 16px;cursor:pointer;color:var(--accent);white-space:nowrap}
+.park-updates[open] {width:420px;max-height:52vh;overflow:auto;background:rgb(var(--base) / .95)}
+.park-updates div {padding:0 18px 16px}
+.park-updates a {display:block;margin-top:12px;color:var(--energy)}
+.park-updates p {margin:6px 0;color:var(--text-2);line-height:1.5}
+@media(max-width:1040px){.park-updates{bottom:auto;top:calc(var(--topbar) + 76px);max-width:90%}}

@@ -30,9 +30,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       </section>
       <section className="login-panel">
         <div className="login-card">
-          <span className="eyebrow">园区运营工作台</span>
+          <span className="eyebrow">能碳管理工作台</span>
           <h2>欢迎登录</h2>
-          <p className="login-lead">使用平台账号访问能碳数据、诊断与后台管理。</p>
+          <p className="login-lead">选择管理身份，使用对应的平台账号登录。</p>
           <LoginForm next={next} configured={authConfigured()} />
         </div>
       </section>

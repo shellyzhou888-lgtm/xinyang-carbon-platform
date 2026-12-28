@@ -17,3 +17,4 @@ export { getCarbonAsset, getFootprintComparison, type CarbonAsset, type CarbonAs
 export { getCarbonMarketSnapshot, type CarbonMarketSnapshot } from "./carbon-market.js";
 export { getEnterpriseEnergyMix, getEnterpriseMonthly, type EnterpriseEnergyMix, type EnterpriseMonthly } from "./spatial.js";
 export { importWorkbook, IMPORT_TEMPLATES, templatePath, type ImportRequest, type ImportTemplateCode } from "./importer.js";
+export * from "./portal.js";

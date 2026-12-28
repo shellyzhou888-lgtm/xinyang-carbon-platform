@@ -1,0 +1,228 @@
+.ops {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 32px;
+}
+.ops .panel {
+  min-width: 0;
+  overflow: visible;
+}
+.ops .page-head,
+.ops .panel-head {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.ops .stats-row,
+.ops .page-head {
+  margin: 0;
+}
+.ops .op-actions,
+.op-nav,
+.op-fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ops .op-nav {
+  gap: 4px;
+  padding: 5px;
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+.ops .op-nav a,
+.ops button,
+.op-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 16px;
+  border-radius: 20px;
+  font-size: 14px;
+  color: var(--text-2);
+  transition: background 0.2s;
+}
+.ops .op-nav a:hover,
+.op-actions a:hover {
+  background: var(--surface-4);
+}
+.ops .op-nav [aria-current],
+.ops button {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+}
+.ops button:disabled {
+  opacity: 0.6;
+}
+.op-actions a {
+  background: var(--surface-3);
+  color: var(--accent);
+}
+.op-fields {
+  align-items: flex-end;
+  gap: 12px;
+}
+.op-fields label {
+  display: grid;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+  min-width: 0;
+}
+.ops input,
+.ops select {
+  max-width: min(270px, 75vw);
+  width: auto;
+  min-width: 100px;
+  min-height: 38px;
+  background: var(--surface-3);
+  border: 1px solid var(--surface-4);
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: var(--text);
+  font: inherit;
+}
+.ops option {
+  background: var(--surface-solid);
+}
+.ops input:focus,
+.ops select:focus {
+  outline: 1px solid var(--accent);
+}
+.op-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 18px;
+}
+.ops p,
+.ops small,
+.ops td {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ops small {
+  display: block;
+}
+.ops td {
+  min-width: 104px;
+  max-width: 360px;
+  vertical-align: top;
+}
+.ops td:first-child {
+  min-width: 175px;
+  color: var(--text);
+}
+.ops td .op-fields {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.ops td input {
+  width: 130px;
+}
+.ops td button {
+  min-height: 28px;
+  font-size: 12px;
+  padding: 5px 12px;
+}
+.ops td form + form button {
+  background: var(--surface-3);
+  color: var(--carbon);
+}
+.ops td a,
+.ops summary,
+.ops p a,
+.ops .ok {
+  cursor: pointer;
+  color: var(--accent);
+}
+.ops .fail {
+  color: var(--danger);
+}
+.ops .table-scroll {
+  max-height: 58vh;
+  overflow: auto;
+}
+.ops th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-solid);
+  z-index: 1;
+}
+.op-empty {
+  text-align: center;
+  padding: 30px 0;
+}
+.op-mix {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 15px 0;
+  font-size: 14px;
+}
+.op-mix progress {
+  flex: 1;
+  min-width: 40px;
+  height: 9px;
+  accent-color: var(--energy);
+}
+@media (max-width: 900px) {
+  .op-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ops .stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ops .page-head-actions {
+    flex-wrap: wrap;
+  }
+}
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+  body:has(.ops) :is(.rail, .topbar, .op-nav, .op-fields, .op-actions, button) {
+    display: none !important;
+  }
+  body:has(.ops),
+  body:has(.ops) :is(.app, .app-main, .page, .ops, .table-scroll, .page-motion) {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+  }
+  .ops * {
+    color: black !important;
+    box-shadow: none !important;
+    background: transparent !important;
+  }
+  .ops .panel {
+    margin: 15px 0;
+  }
+  .ops tr,
+  .ops .op-grid {
+    break-inside: avoid;
+  }
+  .ops table {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .ops td,
+  .ops th {
+    min-width: 0;
+    white-space: normal;
+    font-size: 10px;
+    padding: 5px;
+  }
+}

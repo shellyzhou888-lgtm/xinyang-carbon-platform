@@ -1,6 +1,6 @@
 import { charts, management, overview, carbonManagement, enterpriseMonthly, diagnosisLoop } from "@/lib/server";
 import { selectedYear, formatNumber as fmt } from "@/lib/workspace";
-import { DataError, Empty, PageHeading, Panel } from "@/components/WorkspaceParts";
+import { DataError, Empty, MoreLink, PageHeading, Panel } from "@/components/WorkspaceParts";
 import SpatialDiagnosis from "@/components/SpatialDiagnosis";
 import { TrendChart } from "@/components/EnergyCharts";
 import StrategyReportButton from "@/components/StrategyReportButton";
@@ -53,7 +53,7 @@ export default async function Diagnosis({ searchParams }: { searchParams: Promis
   const history = (detail?.annual ?? []).map((r) => ({ year: r.year, co2: r.co2_t }));
 
   return <div className="fit-screen">
-    <PageHeading eyebrow={`ENERGY & CARBON DIAGNOSIS · ${year} 年度`} title="能碳综合诊断" description="按“诊断问题 → 定位对象 → 对标评价 → 生成策略 → 预测效果”闭环推进，每一步的结果作为下一步的输入。" />
+    <PageHeading eyebrow={`ENERGY & CARBON DIAGNOSIS · ${year} 年度`} title="能碳综合诊断" description="按“诊断问题 → 定位对象 → 对标评价 → 生成策略 → 预测效果”闭环推进，每一步的结果作为下一步的输入。" ><MoreLink href={`/portal?section=diagnosis&tab=alert&year=${year}`}> 预警处置</MoreLink></PageHeading>
     <DataError error={error} />
     <LoopBar year={year} active={tab} outputs={outputs} />
 

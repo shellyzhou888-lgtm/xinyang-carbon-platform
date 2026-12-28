@@ -1,3 +1,5 @@
+import {parkBrief} from "@xinyang/db-agent";
+import Link from "next/link";
 import { charts, enterpriseMonthly, management, overview } from "@/lib/server";
 import ParkSpatialOverview, { type MapEnterprise, type MapHonor } from "@/components/ParkSpatialOverview";
 import { DataError } from "@/components/WorkspaceParts";
@@ -55,7 +57,24 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ y
       structure={(detail?.carbonStructure || []).map((row) => ({ name: row.name, value: row.co2_t }))} /></div>
   </>;
 
+  const brief=await parkBrief().catch(()=>null);
+  const forecast=chartData?.forecast.filter(f=>f.points.length).map(f=>{
+    const point=f.points.find(p=>p.month>=(year+"-01"))??f.points.at(-1)!;
+    return <p key={f.target}>{point.month} · {f.target==="energy_tce"?"综合能耗":"碳排放"} {point.value.toFixed(1)} {f.target==="energy_tce"?"tce":"tCO₂"}</p>;
+  });
+  const alerts=[...(brief??[]).filter(r=>r.kind==="预警").map(r=>r.name+" · "+r.title),...(detail?.alerts??[]).filter(a=>a.status!=="resolved").map(a=>a.node+" · "+a.rule_name)];
+  const projects=brief?.filter(r=>r.kind==="项目")??[];
   return <div className="overview-screen">
+    <details className="park-updates glass">
+      <summary>运行动态　{alerts.length?"有待处理预警":"趋势与项目"}</summary>
+      <div><Link href={`/diagnosis?tab=effect&year=${year}`}>趋势预测 →</Link>
+       {forecast?.length?forecast:<p>暂无可用预测</p>}
+       <Link href={`/portal?section=diagnosis&tab=alert&year=${year}`}>异常预警 →</Link>
+       {alerts.length?alerts.slice(0,3).map((a,i)=><p key={i}>{a}</p>):<p>{brief?"暂无待处理预警":"业务库未连接"}</p>}
+       <Link href={`/portal?section=carbon&tab=project&year=${year}`}>减排项目 →</Link>
+       {projects.length?projects.slice(0,3).map((r,i)=><p key={i}>{r.name} · {r.title} · {r.note} · 预计 {r.expected} tCO₂</p>):<p>{brief?"暂无已审核项目":"项目记录暂不可用"}</p>}
+      </div>
+    </details>
     <DataError error={error} />
     <ParkSpatialOverview year={year} ranking={chartData?.ranking} metrics={metrics} honors={honors} initialEnterprise={sp.enterprise} left={left} right={right} />
   </div>;

@@ -40,7 +40,7 @@ export default function EnterpriseDirectory({ year }: { year: number }) {
           <td>{row.area}<small className="table-subtext">{row.business}</small></td>
           <td><span className="chip">{typeLabel(row.type)}</span></td>
           <td>{row.evidence.map((id) => { const source = sources.get(id); return source ? <a className="directory-source" key={id} href={source.url} target="_blank" rel="noreferrer">{source.date} · {cleanSource(source.title)}</a> : null; })}</td>
-          <td>{row.mapCode ? <Link className="more-link" href={`/?year=${year}&enterprise=${row.mapCode}`}>定位</Link> : <span className="muted">—</span>}</td>
+          <td>{row.mapCode&&row.type==="企业"&&<Link className="more-link" href={`/portal?section=enterprises&tab=profile&org=${row.mapCode}&year=${year}`}>档案 · </Link>}{row.mapCode ? <Link className="more-link" href={`/?year=${year}&enterprise=${row.mapCode}`}>定位</Link> : <span className="muted">—</span>}</td>
         </tr>;
       })}</tbody></table></div>
       {!rows.length && <div className="empty"><b>没有匹配的公开核验条目</b></div>}
