@@ -5,7 +5,7 @@ import { identity } from "@/lib/access";
 import { PageHeading, Panel } from "@/components/WorkspaceParts";
 import { Stat } from "@/components/MotionParts";
 import { formatNumber as fmt, ENERGY_YEARS } from "@/lib/workspace";
-import { Form, Print, Monthly } from "./Controls";
+import { AccessMode, Form, Print, Monthly } from "./Controls";
 import "./portal.css";
 
 const tabs: Record<string, string> = {
@@ -48,6 +48,15 @@ const labels: Record<string, string> = {
   reading: "本期表量",
   allocation: "分摊结果",
   boundary: "核算边界",
+  gas: "气体",
+  mass: "排放量 kg",
+  gwp: "全球变暖潜势",
+  gasBasis: "其他气体折算依据",
+  equivalent: "范围一折算 tCO₂e",
+  gjPerTon: "蒸汽折热 GJ/t",
+  heatSource: "折热依据",
+  parent: "上级总表",
+  missing: "缺报表号",
   share: "首项占比 %",
   other: "剩余分摊对象",
   expected: "预计减排 tCO₂",
@@ -159,11 +168,12 @@ function Metrics({ rows }: { rows: Rows }) {
 export default async function Portal({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const s = await identity(),
     p = await searchParams,
-    park = !s.org;
+    preview = !s.org && typeof p.preview === "string" ? p.preview : "",
+    park = !s.org && !preview;
   const year = ENERGY_YEARS.some((y) => y === Number(p.year)) ? Number(p.year) : new Date().getFullYear();
   let data: PortalData;
   try {
-    data = await portalData(s, year, p.archive);
+    data = await portalData(s, year, p.archive, preview);
   } catch (e) {
     return (
       <Panel title="能碳业务暂不可用">
@@ -189,11 +199,12 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   const options = sections[section],
     tab = options.includes(p.tab) ? p.tab : options[0];
   const { companies, entries, accounts, carriers, factors } = data;
-  const org = s.org || companies.find((o) => o.code === p.org)?.code || "";
+  const org = s.org || preview || companies.find((o) => o.code === p.org)?.code || "";
   const company = companies.find((o) => o.code === org);
   const name = (code: string) => companies.find((o) => o.code === code)?.name ?? code;
   const link = (t: string, sec = section, code = org) =>
-    "/portal?" + new URLSearchParams({ section: sec, tab: t, year: String(year), org: code });
+    "/portal?" +
+    new URLSearchParams({ section: sec, tab: t, year: String(year), org: code, ...(preview ? { preview } : {}) });
   const scoped = entries.filter((d) => !org || d.org === org);
   const docs = scoped.filter((d) => d.is_current);
   const list = (kind: string) => docs.filter((d) => d.kind === kind);
@@ -203,13 +214,19 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   const transfers = list("读数")
     .filter((d) => d.state === "已审核" && d.body.month.startsWith(String(year)) && d.body.split)
     .flatMap((d) => {
-      const { title, other, share } = JSON.parse(d.body.split),
+      const { title, other, share, allocations } = JSON.parse(d.body.split),
         c = carriers.find((c) => c.code === d.body.carrier);
-      return [title, other].map((v, i) => ({
+      const parts: { name: string; value: number }[] =
+        allocations ??
+        [title, other].map((name, i) => ({
+          name,
+          value: (Number(d.body.quantity) * (i ? 100 - Number(share) : Number(share))) / 100,
+        }));
+      return parts.map((v) => ({
         source: "表计 · " + d.body.title,
-        target: "分项 · " + v,
+        target: "分项 · " + v.name,
         energy: c?.name ?? d.body.carrier,
-        quantity: (Number(d.body.quantity) * (i ? 100 - Number(share) : Number(share))) / 100,
+        quantity: v.value,
         unit: c?.unit ?? "",
       }));
     });
@@ -284,7 +301,8 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
       <select name="ref" required>
         {meters.map((m) => (
           <option key={m.ref} value={m.ref}>
-            {m.ref} · {m.body.title} / {carriers.find((c) => c.code === m.body.carrier)?.unit}
+            {m.ref} · {m.body.title} /{" "}
+            {m.body.gjPerTon ? "t 蒸汽" : carriers.find((c) => c.code === m.body.carrier)?.unit}
           </option>
         ))}
       </select>
@@ -398,7 +416,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   );
   const tasks = docs.filter((d) => ["待办理", "已退回", "待重算", "待整改"].includes(d.state));
   const diagnostic = (
-    <Panel title="异常检测与节能建议" subtitle="连续两个月用能增长超过 20% 时提醒复核，作为运营提示。">
+    <Panel title="异常检测与节能建议" subtitle="本月用能较上月增长超过 20% 时提醒复核，作为运营提示。">
       {monthTotals("tce").map((v, i, a) =>
         v != null && Number(a[i - 1]) > 0 && v > Number(a[i - 1]) * 1.2 ? (
           <p key={i}>
@@ -411,437 +429,602 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
       </p>
     </Panel>
   );
+  const volume = total(view, "co2");
+  const breakdown = (
+    <Panel title="碳排放来源" subtitle="各能源品种及工艺排放占年度核算排放的比例">
+      {Array.from(new Set(view.map((r) => r.energy)))
+        .map((e) => ({
+          name: e,
+          value: total(
+            view.filter((r) => r.energy === e),
+            "co2",
+          ),
+        }))
+        .filter((x) => x.value !== null)
+        .sort((a, b) => Number(b.value) - Number(a.value))
+        .map((r) => (
+          <div className="op-mix op-carbon" key={r.name}>
+            {r.name}
+            <progress value={Math.max(0, r.value || 0)} max={Math.max(0.000001, volume || 0)} />
+            {volume ? fmt((100 * Number(r.value)) / volume) + "%" : "—"}
+          </div>
+        ))}
+      {volume == null && <p className="op-empty">暂无已计算排放</p>}
+    </Panel>
+  );
   const extras = snapshot?.extra ?? docs;
+  const gases = extras.filter(
+    (e) => e.kind === "其他气体" && e.state === "已审核" && e.body.month.startsWith(String(year)),
+  );
+  const nonCO2 = gases.reduce((total, r) => total + Number(r.body.equivalent), 0);
+  const checks = list("填报")
+    .filter((t) => t.ref.startsWith(String(year)))
+    .flatMap((task) => {
+      const expected: string[] = JSON.parse(task.body.expectedMeters || "[]");
+      const readings = list("读数").filter((r) => r.org === task.org && r.body.month === task.ref);
+      const missing = expected.filter((ref) => !readings.some((r) => r.ref === task.ref + "/" + ref));
+      const result: string[][] = [
+        [
+          name(task.org),
+          task.ref,
+          "填报完整性",
+          missing.length
+            ? "缺报 " + missing.join("、")
+            : "已报 " + readings.length + " 块 · 应报 " + expected.length + " 块",
+        ],
+      ];
+      for (const main of readings.filter((r) => !r.body.parent)) {
+        const subs = readings.filter((r) => r.body.parent === main.ref.slice(8));
+        if (!subs.length) continue;
+        const delta = Number(main.body.quantity) - subs.reduce((sum, r) => sum + Number(r.body.quantity), 0);
+        result.push([
+          name(task.org),
+          task.ref,
+          main.body.title + " · 总分表差额",
+          fmt(delta, 6) + (delta < 0 ? " · 分表超总表，请复核" : " · 未分配"),
+        ]);
+      }
+      return result;
+    });
   return (
-    <div className="ops">
-      <PageHeading
-        eyebrow={(park ? "PARK" : "ENTERPRISE") + " · " + year}
-        title={archived?.body.title || (!park && tab === "home" ? company?.name || "企业总览" : tabs[tab])}
-        description={
-          (company?.name || "园区全部企业") + " · " + (archived ? "归档于 " + archived.time : "能碳管理 / " + tabs[tab])
-        }
-      >
-        <form className="op-fields" method="get">
-          <input type="hidden" name="section" value={section} />
-          <input type="hidden" name="tab" value={tab} />
-          {park && (
-            <select name="org" aria-label="企业" defaultValue={org}>
-              <option value="">园区全部企业</option>
-              {companies.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name}
+    <AccessMode locked={!!preview || !data.ready}>
+      <div className="ops">
+        {(preview || !data.ready) && (
+          <div className="op-readonly" role="status">
+            {preview ? "企业端只读预览 · " + company?.name : "只读模式"}
+            {!data.ready ? " · 业务库待安装 0035，填报与审批暂不可用" : ""}
+            {preview && <Link href={"/?year=" + year}>返回园区总览 →</Link>}
+          </div>
+        )}
+        <PageHeading
+          eyebrow={(park ? "PARK" : "ENTERPRISE") + " · " + year}
+          title={archived?.body.title || (!park && tab === "home" ? company?.name || "企业总览" : tabs[tab])}
+          description={
+            (company?.name || "园区全部企业") +
+            " · " +
+            (archived ? "归档于 " + archived.time : "能碳管理 / " + tabs[tab])
+          }
+        >
+          <form className="op-fields" method="get">
+            {preview && <input type="hidden" name="preview" value={preview} />}
+            <input type="hidden" name="section" value={section} />
+            <input type="hidden" name="tab" value={tab} />
+            {park && (
+              <select name="org" aria-label="企业" defaultValue={org}>
+                <option value="">园区全部企业</option>
+                {companies.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select name="year" aria-label="分析年度" defaultValue={year}>
+              {ENERGY_YEARS.map((y) => (
+                <option key={y} value={y}>
+                  {y} 年
                 </option>
               ))}
             </select>
-          )}
-          <select name="year" aria-label="分析年度" defaultValue={year}>
-            {ENERGY_YEARS.map((y) => (
-              <option key={y} value={y}>
-                {y} 年
-              </option>
-            ))}
-          </select>
-          <button>查看</button>
-        </form>
-      </PageHeading>
-      {(park || options.length > 1) && (
-        <nav className="op-nav">
-          {park && (
-            <Link
-              href={(section === "home" ? "/" : section === "admin" ? "/admin/data" : "/" + section) + "?year=" + year}
-            >
-              ← 返回
-              {
-                (
-                  {
-                    energy: "能源",
-                    carbon: "碳排",
-                    home: "总览",
-                    enterprises: "名录",
-                    admin: "数据管理",
-                    diagnosis: "诊断",
-                  } as Record<string, string>
-                )[section]
-              }
-            </Link>
-          )}
-          {options.map((t) => (
-            <Link key={t} aria-current={tab === t ? "page" : undefined} href={link(t)}>
-              {t === "report" && !park ? "历史报表" : tabs[t]}
-            </Link>
-          ))}
-        </nav>
-      )}
-      {["home", "analysis", "emission", "profile", "report", "brief"].includes(tab) && (
-        <>
-          <Metrics rows={view} />
-          {view.length > 0 && (
-            <small>
-              GIP_2026 能源活动及审核通过的工艺 CO₂ · {view.length} 条记录 · 估算及插值{" "}
-              {view.filter((r) => ["estimated", "interpolated"].includes(r.source)).length} 条 · 缺失折标或排放{" "}
-              {view.filter((r) => (r.tce == null && r.carrier !== "PROCESS") || r.co2 == null).length}{" "}
-              条。合计仅含已计算值，工艺排放另列，不回写园区能源口径；不含其他温室气体。
-            </small>
-          )}
-        </>
-      )}
-      {tab === "home" && (
-        <>
-          <div className="op-grid">
-            {trend}
-            <Panel title="我的待办" subtitle="全部周期 · 选择任务前往办理">
-              {tasks.map((d) => (
-                <p key={d.id}>
-                  <Link
-                    href={
-                      d.kind === "核算"
-                        ? link("calc", "carbon")
-                        : d.kind === "预警"
-                          ? link("alert", "diagnosis")
-                          : d.kind === "工艺"
-                            ? link("process", "carbon")
-                            : d.kind === "档案"
-                              ? link("profile", "admin")
-                              : d.kind === "项目"
-                                ? link("project", "carbon")
-                                : link("input", "energy")
-                    }
-                  >
-                    {d.body.title} · {d.state} →
-                  </Link>
-                </p>
-              ))}
-              {!tasks.length && <p className="op-empty">当前没有待办</p>}
-            </Panel>
+            <button>查看</button>
+          </form>
+        </PageHeading>
+        {park && org && (
+          <div className="op-actions">
+            <Link href={"/portal?preview=" + encodeURIComponent(org) + "&year=" + year}>预览此企业工作台 →</Link>
           </div>
-          <div className="op-grid">
-            {mix}
-            {progress || diagnostic}
-          </div>
-          {energyLinks}
-        </>
-      )}
-      {["analysis", "emission"].includes(tab) && (
-        <>
-          {energyLinks}
-          <div className="op-grid">
-            {trend}
-            {mix}
-          </div>
-          <Panel title="活动数据与结果追溯">
-            <Records rows={rows} />
-          </Panel>
-        </>
-      )}
-      {tab === "task" && (
-        <>
-          {panel(
-            "下发月度任务",
-            <Form org={org} op="task" label="下发">
-              <label>
-                任务类型
-                <select name="title">
-                  <option>填报</option>
-                  <option>核算</option>
-                </select>
-              </label>
-              <Field name="month" label="业务月份" type="month" />
-              <Field name="note" label="办理要求" optional />
-            </Form>,
-          )}
-          {show("填报")}
-          {show("核算")}
-        </>
-      )}
-      {tab === "meter" && (
-        <>
-          {panel(
-            "登记计量表具",
-            <Form org={org} op="meter" label="登记">
-              <Field name="ref" label="表号" />
-              <Field name="title" label="名称" />
-              {carrier}
-              <Field name="location" label="安装位置" />
-              <Field name="multiplier" label="倍率" value="1" type="number" />
-            </Form>,
-          )}
-          {show("表计")}
-        </>
-      )}
-      {tab === "rule" && (
-        <>
-          {panel(
-            "按比例分摊",
-            <Form org={org} op="rule" label="保存规则">
-              {meter}
-              <Field name="title" label="第一分项" />
-              <Field name="share" type="number" label="占比 %" />
-              <Field name="other" label="剩余用量归属" />
-            </Form>,
-            "新读数按生效规则拆分展示，园区汇总只计一次总量。",
-          )}
-          {show("分摊")}
-        </>
-      )}
-      {tab === "input" && (
-        <>
-          {panel(
-            "填报与修正",
-            <Form org={org} op="reading" label="提交审核">
-              {meter}
-              <Field name="month" label="任务月份" type="month" />
-              <Field name="quantity" type="number" label="本月表量（未乘倍率）" />
-              <Field name="note" label="修正原因（首次选填）" optional />
-            </Form>,
-            "同一表号及月份再次提交即为修正。仅登记互不重叠的计费表。",
-          )}
-          <Panel
-            title="批量填报"
-            action={
-              <a className="more-link" href={"/api/portal?type=template&year=" + year}>
-                下载 Excel 模板
-              </a>
-            }
-          >
-            <Form org={org} op="upload" label="导入并提交">
-              <label>
-                表计月报
-                <input type="file" name="workbook" required accept=".xlsx" />
-              </label>
-            </Form>
-          </Panel>
-          {show("填报")}
-          {show("读数")}
-        </>
-      )}
-      {tab === "review" && (
-        <>
-          {show("读数")}
-          {show("填报")}
-        </>
-      )}
-      {tab === "source" && (
-        <>
-          {panel(
-            "登记排放源",
-            <Form org={org} op="source" label="保存">
-              {carrier}
-              <Field name="title" label="排放源清单" />
-              <Field name="boundary" label="核算边界与覆盖设施" />
-            </Form>,
-            "按能源品种维护有效版本。电力、热力计入范围二，燃料燃烧计入范围一。",
-          )}
-          {show("排放源")}
-        </>
-      )}
-      {tab === "process" && (
-        <>
-          {panel(
-            "工艺直接排放",
-            <Form org={org} op="process" label={park ? "确认登记" : "提交审核"}>
-              <Field name="month" label="月份" type="month" />
-              <Field name="title" label="工艺排放源编号及名称" />
-              <Field name="boundary" label="核算边界" />
-              <Field name="quantity" label="活动量" type="number" />
-              <Field name="unit" label="活动量单位" />
-              <Field name="rate" label="因子 tCO₂/单位" type="number" />
-              <Field name="basis" label="因子出处及版本" />
-            </Form>,
-            "仅填报未在能源燃烧中计入的工艺 CO₂。活动量乘对应因子，同月同源重新提交将替换版本。",
-          )}
-          {show("工艺")}
-        </>
-      )}
-      {tab === "calc" && (
-        <>
-          {park &&
-            panel(
-              "发起核算",
-              <Form org={org} op="task" label="下发核算任务">
-                <input type="hidden" name="title" value="核算" />
-                <Field name="month" label="核算月份" type="month" />
-                <Field name="note" label="要求" optional />
-              </Form>,
+        )}
+        {(park || options.length > 1) && (
+          <nav className="op-nav">
+            {park && (
+              <Link
+                href={
+                  (section === "home" ? "/" : section === "admin" ? "/admin/data" : "/" + section) + "?year=" + year
+                }
+              >
+                ← 返回
+                {
+                  (
+                    {
+                      energy: "能源",
+                      carbon: "碳排",
+                      home: "总览",
+                      enterprises: "名录",
+                      admin: "数据管理",
+                      diagnosis: "诊断",
+                    } as Record<string, string>
+                  )[section]
+                }
+              </Link>
             )}
-          {show("核算")}
-          <Panel
-            title="原始活动与核算依据"
-            subtitle="活动量换算至因子分母单位后乘以排放因子。间接燃烧因子另经热值换算。"
-            action={energyLinks}
-          >
-            <Records rows={rows} />
-          </Panel>
-        </>
-      )}
-      {tab === "factor" && (
-        <Panel title="已批准因子" subtitle="沿用园区核算引擎的因子选择、单位换算与版本规则。">
-          <Table
-            heads={["编号", "能源", "采用值", "单位", "来源", "有效期"]}
-            rows={factors.map((f) => [f.id, f.name, f.value, f.unit, f.source, f.valid])}
-          />
-        </Panel>
-      )}
-      {tab === "profile" && (
-        <>
-          {panel(
-            "基础与碳管理信息",
-            <Form org={org} op="profile" label={park ? "确认档案" : "提交审核"}>
-              <Field name="credit" label="统一社会信用代码" value={record?.credit || company?.credit_code} />
-              <Field name="address" label="企业地址" value={record?.address || company?.address} />
-              <Field name="products" label="主要产品" value={record?.products || company?.products} optional />
-              <Field name="contact" label="碳管理负责人及联系方式" value={record?.contact} />
-              <Field name="policy" label="碳管理制度及目标" value={record?.policy} />
-            </Form>,
-          )}
-          {show("档案")}
-          {org && (
-            <Panel title="能碳数据档案" action={energyLinks}>
+            {options.map((t) => (
+              <Link key={t} aria-current={tab === t ? "page" : undefined} href={link(t)}>
+                {t === "report" && !park ? "历史报表" : tabs[t]}
+              </Link>
+            ))}
+          </nav>
+        )}
+        {["home", "analysis", "emission", "profile", "report", "brief"].includes(tab) && (
+          <>
+            <Metrics rows={view} />
+            {view.length > 0 && (
+              <small>
+                GIP_2026 能源活动及审核通过的工艺 CO₂ · {view.length} 条记录 · 估算及插值{" "}
+                {view.filter((r) => ["estimated", "interpolated"].includes(r.source)).length} 条 · 缺失折标或排放{" "}
+                {view.filter((r) => (r.tce == null && r.carrier !== "PROCESS") || r.co2 == null).length}{" "}
+                条。合计仅含已计算值，工艺排放另列，不回写园区能源口径；其他温室气体折算结果在核算与报表中单列。
+              </small>
+            )}
+          </>
+        )}
+        {tab === "home" && (
+          <>
+            <div className="op-grid">
+              {trend}
+              {!data.ready ? (
+                breakdown
+              ) : (
+                <Panel title="我的待办" subtitle="全部周期 · 选择任务前往办理">
+                  {tasks.map((d) => (
+                    <p key={d.id}>
+                      <Link
+                        href={
+                          d.kind === "核算"
+                            ? link("calc", "carbon")
+                            : d.kind === "预警"
+                              ? link("alert", "diagnosis")
+                              : ["工艺", "其他气体"].includes(d.kind)
+                                ? link("process", "carbon")
+                                : d.kind === "档案"
+                                  ? link("profile", "admin")
+                                  : d.kind === "项目"
+                                    ? link("project", "carbon")
+                                    : link("input", "energy")
+                        }
+                      >
+                        {d.body.title} · {d.state} →
+                      </Link>
+                    </p>
+                  ))}
+                  {!tasks.length && <p className="op-empty">当前没有待办</p>}
+                </Panel>
+              )}
+            </div>
+            <div className="op-grid">
+              {mix}
+              {progress || diagnostic}
+            </div>
+            {energyLinks}
+          </>
+        )}
+        {["analysis", "emission"].includes(tab) && (
+          <>
+            {energyLinks}
+            <div className="op-grid">
+              {trend}
+              {tab === "emission" ? breakdown : mix}
+            </div>
+            <Panel title="活动数据与结果追溯">
               <Records rows={rows} />
             </Panel>
-          )}
-        </>
-      )}
-      {tab === "flow" && (
-        <Panel title="表计与用能分项" subtitle="根据提交时的分摊规则展示本年已审核用量。">
-          {transfers.length ? (
-            <EnergyFlow rows={transfers} />
-          ) : (
-            <p className="op-empty">先设置分摊规则，提交当月表量，审核后显示能流。</p>
-          )}
-        </Panel>
-      )}
-      {tab === "project" && (
-        <>
-          {progress}
-          {panel(
-            "企业年度目标",
-            <Form org={org} op="target" label="保存目标">
-              <input type="hidden" name="year" value={year} />
-              <Field name="limitTce" label="年度能耗上限 tce" type="number" value={target?.limitTce} />
-              <Field name="limitCo2" label="年度排放上限 tCO₂" type="number" value={target?.limitCo2} />
-            </Form>,
-          )}
-          {panel(
-            "减排项目登记",
-            <Form org={org} op="project" label="提交项目">
-              <label>
-                项目
-                <select name="ref">
-                  <option value="">新增项目</option>
-                  {list("项目").map((d) => (
-                    <option key={d.id} value={d.ref}>
-                      {d.body.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Field name="title" label="项目名称" />
-              <Field name="note" label="进度与依据" />
-              <Field name="expected" label="预计减排 tCO₂" type="number" />
-              <Field name="actual" label="申报实际 tCO₂" type="number" optional />
-            </Form>,
-          )}
-          {show("项目")}
-        </>
-      )}
-      {tab === "alert" && (
-        <>
-          {diagnostic}
-          {park &&
-            panel(
-              "下发整改",
-              <Form org={org} op="alert" label="下发">
-                <Field name="title" label="预警事项" />
-                <Field name="note" label="异常依据与整改要求" />
+          </>
+        )}
+        {tab === "task" && (
+          <>
+            {panel(
+              "下发月度任务",
+              <Form org={org} op="task" label="下发">
+                <label>
+                  任务类型
+                  <select name="title">
+                    <option>填报</option>
+                    <option>核算</option>
+                  </select>
+                </label>
+                <Field name="month" label="业务月份" type="month" />
+                <Field name="note" label="办理要求" optional />
               </Form>,
             )}
-          {show("预警")}
-        </>
-      )}
-      {tab === "account" && (
-        <>
-          {panel(
-            "企业账号授权",
-            <Form org={org} op="account" label="创建 / 重置">
-              <Field name="login" label="登录名" />
-              <Field name="password" label="新密码（至少 12 位）" type="password" />
-            </Form>,
-            "同名账号将重置密码并重新启用，旧会话失效。企业账号只能办理本企业业务。",
-          )}
-          <Panel title="账号清单">
-            <Table
-              heads={["账号", "企业", "状态", "操作"]}
-              rows={accounts
-                .filter((a) => !org || org === a.org)
-                .map((a) => [
-                  a.login,
-                  name(a.org),
-                  a.active ? "正常" : "已停用",
-                  a.active && (
-                    <Form org={a.org} op="account" label="停用">
-                      <input type="hidden" name="login" value={a.login} />
-                      <input type="hidden" name="disable" value="yes" />
-                    </Form>
-                  ),
-                ])}
-            />
-          </Panel>
-        </>
-      )}
-      {tab === "history" && <Panel title="历次版本与办理记录">{table(scoped, true)}</Panel>}
-      {tab === "brief" && (
-        <>
-          {trend}
-          <div className="op-actions">
-            <Link href={"/diagnosis?tab=effect&year=" + year}>月度预测与情景路线 →</Link>
-            <Link href={link("report")}>园区综合报告 →</Link>
-          </div>
-          {show("预警")}
-          <Panel title="已审核减排项目">{table(list("项目").filter((d) => d.state === "已审核"))}</Panel>
-        </>
-      )}
-      {tab === "report" && (
-        <>
-          {!archived && (
-            <Panel title="生成年度报告" action={energyLinks}>
-              <Form op="report" org={org || "XYEDZ"} label="生成并归档">
-                <input type="hidden" name="year" value={year} />
+            {show("填报")}
+            {show("核算")}
+          </>
+        )}
+        {tab === "meter" && (
+          <>
+            {panel(
+              "登记计量表具",
+              <Form org={org} op="meter" label="登记">
+                <Field name="ref" label="表号" />
+                <Field name="title" label="名称" />
+                {carrier}
+                <Field name="location" label="安装位置" />
+                <Field name="gjPerTon" type="number" label="蒸汽表每吨热量 GJ/t（选填）" optional />
+                <Field name="heatSource" label="供热方或计量凭证（蒸汽必填）" optional />
                 <label>
-                  类型
-                  <select name="title">
-                    <option>综合</option>
-                    <option>能耗</option>
-                    <option>碳排</option>
+                  计量层级
+                  <select name="parent">
+                    <option value="">一级计费表</option>
+                    {meters
+                      .filter((m) => !m.body.parent)
+                      .map((m) => (
+                        <option key={m.id} value={m.ref}>
+                          分表 · 隶属 {m.body.title}
+                        </option>
+                      ))}
                   </select>
+                </label>
+                <Field name="multiplier" label="倍率" value="1" type="number" />
+              </Form>,
+            )}
+            {show("表计")}
+          </>
+        )}
+        {tab === "rule" && (
+          <>
+            {panel(
+              "多分项分摊",
+              <Form org={org} op="rule" label="保存规则">
+                {meter}
+                <label>
+                  依据
+                  <select name="method">
+                    {["比例", "产量", "面积", "实测"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  每行填写分项名称和权重
+                  <textarea name="parts" required rows={4} placeholder={"装配,50\n仓储,30\n办公,20"} />
+                </label>
+              </Form>,
+              "百分比合计需为 100，其余方式按权重折算。新读数保存当时规则，汇总仅计总表。",
+            )}
+            {show("分摊")}
+          </>
+        )}
+        {tab === "input" && (
+          <>
+            {panel(
+              "填报与修正",
+              <Form org={org} op="reading" label="提交审核">
+                {meter}
+                <Field name="month" label="任务月份" type="month" />
+                <Field name="quantity" type="number" label="本月表量（未乘倍率）" />
+                <Field name="note" label="修正原因（首次选填）" optional />
+              </Form>,
+              "同一表号及月份再次提交即为修正。分表只参与对账，不重复计入企业能耗。",
+            )}
+            <Panel
+              title="批量填报"
+              action={
+                <a className="more-link" href={"/api/portal?type=template&year=" + year}>
+                  下载 Excel 模板
+                </a>
+              }
+            >
+              <Form org={org} op="upload" label="导入并提交">
+                <label>
+                  表计月报
+                  <input type="file" name="workbook" required accept=".xlsx" />
                 </label>
               </Form>
             </Panel>
-          )}
-          <div className="op-grid">
-            {trend}
-            {mix}
-          </div>
-          <Panel
-            title="年度能碳统计与明细"
-            action={<Print />}
-            subtitle={`覆盖 ${new Set(view.map((r) => r.org)).size} 个核算对象、${new Set(view.map((r) => r.month)).size} 个月。以下为归档或查询时的有效活动数据。`}
-          >
-            {reportTable}
-            {!reportEnergy && <Records rows={view} />}
+            {show("填报")}
+            {show("读数")}
+          </>
+        )}
+        {tab === "review" && (
+          <>
+            <Panel title="月度缺报与总分表核对" subtitle="按任务下发时的应报清单核查，差额为总表用量减去已报分表之和。">
+              <Table heads={["企业", "月份", "检查项", "结果"]} rows={checks} />
+            </Panel>
+            {show("读数")}
+            {show("填报")}
+          </>
+        )}
+        {tab === "source" && (
+          <>
+            {panel(
+              "登记排放源",
+              <Form org={org} op="source" label="保存">
+                {carrier}
+                <Field name="title" label="排放源清单" />
+                <Field name="boundary" label="核算边界与覆盖设施" />
+              </Form>,
+              "按能源品种维护有效版本。电力、热力计入范围二，燃料燃烧计入范围一。",
+            )}
+            {show("排放源")}
+          </>
+        )}
+        {tab === "process" && (
+          <>
+            {panel(
+              "工艺直接排放",
+              <Form org={org} op="process" label={park ? "确认登记" : "提交审核"}>
+                <Field name="month" label="月份" type="month" />
+                <Field name="title" label="工艺排放源编号及名称" />
+                <Field name="boundary" label="核算边界" />
+                <Field name="quantity" label="活动量" type="number" />
+                <Field name="unit" label="活动量单位" />
+                <Field name="rate" label="因子 tCO₂/单位" type="number" />
+                <Field name="basis" label="因子出处及版本" />
+              </Form>,
+              "仅填报未在能源燃烧中计入的工艺 CO₂。活动量乘对应因子，同月同源重新提交将替换版本。",
+            )}
+            {show("工艺")}
+            {panel(
+              "其他直接排放 · 非 CO₂ 温室气体",
+              <Form org={org} op="gas" label={park ? "确认登记" : "提交审核"}>
+                <Field name="month" label="月份" type="month" />
+                <Field name="title" label="排放源编号及名称" />
+                <Field name="boundary" label="核算边界" />
+                <Field name="gas" label="气体名称" />
+                <Field name="quantity" type="number" label="实际排放质量 kg" />
+                <Field name="gwp" type="number" label="全球变暖潜势 GWP" />
+                <Field name="basis" label="系数版本、时间尺度和凭证" />
+              </Form>,
+              "填入同一核算口径的 GWP。质量乘 GWP 再除以 1000，单列吨 CO₂e，不计入能源 CO₂ 图表。",
+            )}
+            {show("其他气体")}
+          </>
+        )}
+        {tab === "calc" && (
+          <>
+            {park &&
+              panel(
+                "发起核算",
+                <Form org={org} op="task" label="下发核算任务">
+                  <input type="hidden" name="title" value="核算" />
+                  <Field name="month" label="核算月份" type="month" />
+                  <Field name="note" label="要求" optional />
+                </Form>,
+              )}
+            {show("核算")}
+            <Panel
+              title="原始活动与核算依据"
+              subtitle="活动量换算至因子分母单位后乘以排放因子。间接燃烧因子另经热值换算。"
+              action={energyLinks}
+            >
+              <Records rows={rows} />
+            </Panel>
+          </>
+        )}
+        {tab === "factor" && (
+          <Panel title="已批准因子" subtitle="沿用园区核算引擎的因子选择、单位换算与版本规则。">
+            <Table
+              heads={["编号", "能源", "类型 / 口径", "采用值", "单位", "来源", "有效期"]}
+              rows={factors.map((f) => [f.id, f.name, f.kind + " / " + f.variant, f.value, f.unit, f.source, f.valid])}
+            />
           </Panel>
-          {!reportEnergy && !reportCarbon && (
-            <Panel title="减排项目与预警" subtitle="生成时点的项目和预警状态，申报量与预计量分列。">
+        )}
+        {tab === "profile" && (
+          <>
+            {panel(
+              "基础与碳管理信息",
+              <Form org={org} op="profile" label={park ? "确认档案" : "提交审核"}>
+                <Field name="credit" label="统一社会信用代码" value={record?.credit || company?.credit_code} />
+                <Field name="address" label="企业地址" value={record?.address || company?.address} />
+                <Field name="products" label="主要产品" value={record?.products || company?.products} optional />
+                <Field name="contact" label="碳管理负责人及联系方式" value={record?.contact} />
+                <Field name="policy" label="碳管理制度及目标" value={record?.policy} />
+              </Form>,
+            )}
+            {show("档案")}
+            {org && (
+              <Panel title="能碳数据档案" action={energyLinks}>
+                <Records rows={rows} />
+              </Panel>
+            )}
+          </>
+        )}
+        {tab === "flow" && (
+          <Panel title="表计与用能分项" subtitle="根据提交时的分摊规则展示本年已审核用量。">
+            {transfers.length ? (
+              <EnergyFlow rows={transfers} />
+            ) : (
+              <p className="op-empty">先设置分摊规则，提交当月表量，审核后显示能流。</p>
+            )}
+          </Panel>
+        )}
+        {tab === "project" && (
+          <>
+            {progress}
+            {panel(
+              "企业年度目标",
+              <Form org={org} op="target" label="保存目标">
+                <input type="hidden" name="year" value={year} />
+                <Field name="limitTce" label="年度能耗上限 tce" type="number" value={target?.limitTce} />
+                <Field name="limitCo2" label="年度排放上限 tCO₂" type="number" value={target?.limitCo2} />
+              </Form>,
+            )}
+            {panel(
+              "减排项目登记",
+              <Form org={org} op="project" label="提交项目">
+                <label>
+                  项目
+                  <select name="ref">
+                    <option value="">新增项目</option>
+                    {list("项目").map((d) => (
+                      <option key={d.id} value={d.ref}>
+                        {d.body.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Field name="title" label="项目名称" />
+                <Field name="note" label="进度与依据" />
+                <Field name="expected" label="预计减排 tCO₂" type="number" />
+                <Field name="actual" label="申报实际 tCO₂" type="number" optional />
+              </Form>,
+            )}
+            {show("项目")}
+          </>
+        )}
+        {tab === "alert" && (
+          <>
+            {diagnostic}
+            {park &&
+              panel(
+                "下发整改",
+                <Form org={org} op="alert" label="下发">
+                  <Field name="title" label="预警事项" />
+                  <Field name="note" label="异常依据与整改要求" />
+                </Form>,
+              )}
+            {show("预警")}
+          </>
+        )}
+        {tab === "account" && (
+          <>
+            {panel(
+              "企业账号授权",
+              <Form org={org} op="account" label="创建 / 重置">
+                <Field name="login" label="登录名" />
+                <Field name="password" label="新密码（至少 12 位）" type="password" />
+              </Form>,
+              "同名账号将重置密码并重新启用，旧会话失效。企业账号只能办理本企业业务。",
+            )}
+            <Panel title="账号清单">
               <Table
-                heads={["对象", "事项", "状态", "说明", "预计 tCO₂", "申报 tCO₂"]}
-                rows={extras
-                  .filter((e) => ["预警", "项目"].includes(e.kind))
-                  .map((e) => [name(e.org), e.body.title, e.state, e.body.note, e.body.expected, e.body.actual])}
+                heads={["账号", "企业", "状态", "操作"]}
+                rows={accounts
+                  .filter((a) => !org || org === a.org)
+                  .map((a) => [
+                    a.login,
+                    name(a.org),
+                    a.active ? "正常" : "已停用",
+                    a.active && (
+                      <Form org={a.org} op="account" label="停用">
+                        <input type="hidden" name="login" value={a.login} />
+                        <input type="hidden" name="disable" value="yes" />
+                      </Form>
+                    ),
+                  ])}
               />
             </Panel>
-          )}
-          {!archived && show("报表")}
-        </>
-      )}
-    </div>
+          </>
+        )}
+        {tab === "history" && <Panel title="历次版本与办理记录">{table(scoped, true)}</Panel>}
+        {tab === "brief" && (
+          <>
+            {trend}
+            <div className="op-actions">
+              <Link href={"/diagnosis?tab=effect&year=" + year}>月度预测与情景路线 →</Link>
+              <Link href={link("report")}>园区综合报告 →</Link>
+            </div>
+            {show("预警")}
+            <Panel title="已审核减排项目">{table(list("项目").filter((d) => d.state === "已审核"))}</Panel>
+          </>
+        )}
+        {tab === "report" && (
+          <>
+            {!archived && (
+              <Panel title="生成年度报告" action={energyLinks}>
+                <Form op="report" org={org || "XYEDZ"} label="生成并归档">
+                  <input type="hidden" name="year" value={year} />
+                  <label>
+                    类型
+                    <select name="title">
+                      <option>综合</option>
+                      <option>能耗</option>
+                      <option>碳排</option>
+                    </select>
+                  </label>
+                </Form>
+              </Panel>
+            )}
+            <div className="op-grid">
+              {trend}
+              {mix}
+            </div>
+            <Panel
+              title="年度能碳统计与明细"
+              action={<Print />}
+              subtitle={`覆盖 ${new Set(view.map((r) => r.org)).size} 个核算对象、${new Set(view.map((r) => r.month)).size} 个月。以下为归档或查询时的有效活动数据。`}
+            >
+              {reportTable}
+              {!reportEnergy && <Records rows={view} />}
+            </Panel>
+            {!reportEnergy && (
+              <Panel
+                title="核算范围与数据质量"
+                subtitle="下列 CO₂e 仅汇总已登记、已审核的其他气体及范围一 CO₂。未报数据不能视为零排放。"
+              >
+                <p>
+                  范围一 CO₂ {fmt(total(scopeRows[0], "co2"), 3)} t · 其他气体{" "}
+                  {gases.length ? fmt(nonCO2, 3) + " tCO₂e" : "暂无审核记录"} · 范围二 CO₂{" "}
+                  {fmt(total(scopeRows[1], "co2"), 3)} t
+                </p>
+                {!!gases.length && (
+                  <Table
+                    heads={["月份", "气体", "质量 kg", "GWP", "tCO₂e", "依据"]}
+                    rows={gases.map((g) => [
+                      g.body.month,
+                      g.body.gas,
+                      g.body.mass,
+                      g.body.gwp,
+                      g.body.equivalent,
+                      g.body.basis,
+                    ])}
+                  />
+                )}
+                <Table
+                  heads={["对象", "覆盖月份", "估算及插值", "缺失排放值", "核算审核进度"]}
+                  rows={Array.from(new Set(view.map((r) => r.org))).map((code) => {
+                    const items = view.filter((r) => r.org === code);
+                    const done = extras.filter(
+                      (e) =>
+                        e.org === code &&
+                        e.kind === "核算" &&
+                        e.state === "已审核" &&
+                        e.body.title.startsWith(String(year)),
+                    ).length;
+                    return [
+                      items[0].name,
+                      new Set(items.map((r) => r.month)).size + " / 12",
+                      items.filter((r) => ["estimated", "interpolated"].includes(r.source)).length + " 条",
+                      items.filter((r) => r.co2 == null).length + " 条",
+                      done + " 个月已复核",
+                    ];
+                  })}
+                />
+              </Panel>
+            )}
+            {!reportEnergy && !reportCarbon && (
+              <Panel title="减排项目与预警" subtitle="生成时点的项目和预警状态，申报量与预计量分列。">
+                <Table
+                  heads={["对象", "事项", "状态", "说明", "预计 tCO₂", "申报 tCO₂"]}
+                  rows={extras
+                    .filter((e) => ["预警", "项目"].includes(e.kind))
+                    .map((e) => [name(e.org), e.body.title, e.state, e.body.note, e.body.expected, e.body.actual])}
+                />
+              </Panel>
+            )}
+            {!archived && show("报表")}
+          </>
+        )}
+      </div>
+    </AccessMode>
   );
 }

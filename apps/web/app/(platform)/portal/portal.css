@@ -226,3 +226,41 @@
     padding: 5px;
   }
 }
+.op-readonly {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: 13px;
+  background: var(--surface);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+}
+.op-readonly a {
+  color: var(--accent);
+}
+.op-fields textarea {
+  background: var(--surface-3);
+  border: 1px solid var(--surface-4);
+  color: var(--text);
+  padding: 10px;
+  font: inherit;
+  border-radius: 10px;
+  resize: vertical;
+}
+.ops .op-fields button:disabled {
+  cursor: not-allowed;
+}
+
+.op-mix.op-carbon progress {
+  accent-color: var(--carbon);
+}
+.op-grid .op-mix progress {
+  width: 50px;
+}
+@media print {
+  .op-readonly a {
+    display: none;
+  }
+}

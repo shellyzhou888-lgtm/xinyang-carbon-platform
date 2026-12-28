@@ -80,7 +80,7 @@ type Line = {
   run: string;
   activity: string;
 };
-async function lines(c: PoolClient, org: string | null, year: number) {
+async function lines(c: PoolClient, org: string | null, year: number, ready = true) {
   const energy = (
     await c.query<Line>(
       `select n.code org,n.name,to_char(a.period_month,'YYYY-MM') as "month",t.name energy,t.code carrier,a.quantity::float quantity,a.unit,
@@ -94,6 +94,7 @@ async function lines(c: PoolClient, org: string | null, year: number) {
       [org, year],
     )
   ).rows;
+  if (!ready) return energy;
   // Industrial process CO2 is reported separately from the energy-only GIP series.
   const processRows = (
     await c.query<Line>(
@@ -110,41 +111,62 @@ async function lines(c: PoolClient, org: string | null, year: number) {
   ).rows;
   return energy.concat(processRows);
 }
-export async function portalData(s: Identity, year: number, archive = "") {
+export async function portalData(s: Identity, year: number, archive = "", preview = "") {
   connect();
   return readOnly(async (c) => {
     await authorize(c, s);
-    const scope = [s.org ?? null];
+    const filter = s.org || preview || null;
+    const scope = [filter];
+    const ready = Boolean(
+      (
+        await c.query(
+          "select to_regclass('portal.entry') is not null and to_regclass('portal.account') is not null as ready",
+        )
+      ).rows[0].ready,
+    );
     const companies = (
       await c.query<{ code: string; name: string; address: string; credit_code: string; products: string }>(
         `select n.code,n.name,p.address,p.credit_code,p.main_products::text products from core.org_node n left join core.enterprise_profile p using(node_id) where n.node_type='enterprise' and n.is_active and ($1::text is null or n.code=$1) order by n.code`,
         scope,
       )
     ).rows;
-    const entries = (
-      await c.query<Entry>(
-        `select ${columns.replace(",body,", ",case when kind='报表' and id::text<>$2 then body-'snapshot' else body end body,")} from portal.entry where ($1::text is null or org=$1) order by portal.entry.id desc`,
-        [...scope, archive],
-      )
-    ).rows;
-    const accounts = s.org
+    check(!filter || companies.length === 1, "企业不存在或已停用");
+    const entries = !ready
       ? []
       : (
-          await c.query<{ login: string; org: string; active: boolean }>(
-            "select login,org,active from portal.account order by login",
+          await c.query<Entry>(
+            `select ${columns.replace(",body,", ",case when kind='报表' and id::text<>$2 then body-'snapshot' else body end body,")} from portal.entry where ($1::text is null or org=$1) order by portal.entry.id desc`,
+            [...scope, archive],
           )
         ).rows;
+    const accounts =
+      filter || !ready
+        ? []
+        : (
+            await c.query<{ login: string; org: string; active: boolean }>(
+              "select login,org,active from portal.account order by login",
+            )
+          ).rows;
     const carriers = (
       await c.query<{ code: string; name: string; unit: string }>(
         "select code,name,default_unit unit from core.energy_type where category in ('electricity','heat','gas','oil','coal') order by name",
       )
     ).rows;
     const factors = (
-      await c.query<{ id: string; name: string; value: string; unit: string; source: string; valid: string }>(
-        `select f.factor_id::text id,t.name,f.value::text,f.unit,s.title source,concat(f.valid_from,' 至 ',coalesce(f.valid_to::text,'长期')) valid from core.factor f join core.factor_source s using(source_id) join core.energy_type t on t.code=f.energy_type_code where status='approved' order by f.factor_id desc`,
+      await c.query<{
+        id: string;
+        name: string;
+        value: string;
+        unit: string;
+        source: string;
+        valid: string;
+        kind: string;
+        variant: string;
+      }>(
+        `select f.factor_id::text id,t.name,f.factor_kind kind,f.variant,f.value::text,f.unit,s.title source,concat(f.valid_from,' 至 ',coalesce(f.valid_to::text,'长期')) valid from core.factor f join core.factor_source s using(source_id) join core.energy_type t on t.code=f.energy_type_code where status='approved' order by f.factor_id desc`,
       )
     ).rows;
-    return { companies, entries, accounts, carriers, factors, rows: await lines(c, s.org ?? null, year) };
+    return { ready, companies, entries, accounts, carriers, factors, rows: await lines(c, filter, year, ready) };
   });
 }
 export type PortalData = Awaited<ReturnType<typeof portalData>>;
@@ -215,6 +237,31 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       });
       return;
     }
+    if (op === "gas") {
+      need("month", "title", "boundary", "gas", "quantity", "gwp", "basis");
+      check(
+        monthPattern.test(month) &&
+          positive(f.quantity) &&
+          positive(f.gwp) &&
+          +f.gwp > 0 &&
+          f.gas.toUpperCase() !== "CO2",
+        "请输入非 CO₂ 气体质量及正数 GWP",
+      );
+      const key = month + "/" + title + "/" + f.gas;
+      await save("其他气体", key, park ? "已审核" : "待审核", {
+        month,
+        title,
+        boundary: f.boundary,
+        gas: f.gas,
+        mass: f.quantity,
+        gwp: f.gwp,
+        basis: f.basis,
+        equivalent: String(+((+f.quantity * +f.gwp) / 1000).toFixed(6)),
+      });
+      const task = await current("核算", month);
+      if (task && task.state !== "待办理") await save("核算", month, "待重算", { title: task.body.title });
+      return;
+    }
     if (op === "process") {
       need("title", "boundary", "month", "unit", "basis", "rate", "quantity");
       check(
@@ -267,7 +314,7 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       check(!rows.every((r) => r.carrier === "PROCESS") || title !== "能耗", "没有能源活动可生成能耗报告");
       const extra = (
         await c.query(
-          "select org,kind,state,body from portal.entry where is_current and ($1='XYEDZ' or org=$1) and kind in ('项目','预警','核算')",
+          "select org,kind,state,body from portal.entry where is_current and ($1='XYEDZ' or org=$1) and kind in ('项目','预警','核算','其他气体')",
           [org],
         )
       ).rows;
@@ -295,18 +342,62 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       check(!(await current("表计", ref)), "表号已登记");
       check((await c.query("select 1 from core.energy_type where code=$1", [carrier])).rowCount, "未知能源");
       check(positive(f.multiplier) && +f.multiplier > 0, "倍率必须大于零");
-      await save("表计", ref, "在用", { title, carrier, location: f.location, multiplier: f.multiplier });
+      if (f.parent) {
+        const parent = await current("表计", f.parent);
+        check(parent && !parent.body.parent && parent.body.carrier === carrier, "请选择相同能源品种的一级总表");
+      }
+      if (f.gjPerTon)
+        check(
+          carrier.startsWith("HEAT_") && positive(f.gjPerTon) && +f.gjPerTon > 0 && f.heatSource?.trim(),
+          "蒸汽折热需选择热力品种并提供每吨热量和来源",
+        );
+      await save("表计", ref, "在用", {
+        title,
+        carrier,
+        location: f.location,
+        multiplier: f.multiplier,
+        gjPerTon: f.gjPerTon || "",
+        heatSource: f.heatSource || "",
+        parent: f.parent || "",
+      });
       return;
     }
     if (op === "rule") {
       const meter = await current("表计", ref);
       check(meter, "未找到表计");
-      need("title", "other", "share");
+      const method = f.method || "比例";
+      check(["比例", "产量", "面积", "实测"].includes(method), "请选择分摊方式");
+      const parts = f.parts
+        ? f.parts
+            .trim()
+            .split(/\r?\n/)
+            .map((line) => {
+              const [name, weight, ...extra] = line.split(/[,，]/).map((v) => v.trim());
+              check(
+                !extra.length && name && name.length <= 60 && positive(weight) && +weight > 0,
+                "每行填写分项名称、逗号及正数权重",
+              );
+              return { name, weight: +weight };
+            })
+        : [
+            { name: title, weight: +f.share },
+            { name: f.other, weight: 100 - Number(f.share) },
+          ];
       check(
-        positive(f.share) && +f.share > 0 && +f.share < 100 && title !== f.other,
-        "两个分摊对象需不同，比例应在 0 到 100 之间",
+        parts.length >= 2 &&
+          parts.length <= 50 &&
+          new Set(parts.map((p) => p.name)).size === parts.length &&
+          parts.every((p) => p.name && p.weight > 0),
+        "请填写 2 至 50 个不同分项",
       );
-      await save("分摊", ref, "生效", { title, other: f.other, share: f.share });
+      const sum = parts.reduce((n, p) => n + p.weight, 0);
+      check(method !== "比例" || Math.abs(sum - 100) < 1e-7, "比例合计必须为 100%");
+      await save("分摊", ref, "生效", {
+        title: method + "分摊",
+        parts: JSON.stringify(parts),
+        method,
+        allocation: parts.map((p) => p.name + " " + p.weight).join(" · "),
+      });
       return;
     }
     if (op === "source") {
@@ -317,7 +408,15 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
     if (op === "task" && park) {
       check(monthPattern.test(month) && ["填报", "核算"].includes(title), "任务周期或类型有误");
       check(!(await current(title, month)), "该月任务已下发");
-      await save(title, month, "待办理", { title: month + " " + title, note });
+      const meters =
+        title === "填报"
+          ? (
+              await c.query("select ref from portal.entry where org=$1 and kind='表计' and is_current order by ref", [
+                org,
+              ])
+            ).rows.map((r) => r.ref)
+          : [];
+      await save(title, month, "待办理", { title: month + " " + title, note, expectedMeters: JSON.stringify(meters) });
       return;
     }
     if (op === "alert" && park) {
@@ -346,24 +445,37 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       const key = month + "/" + ref,
         old = await current("读数", key);
       if (old) check(note?.trim() && note.length <= 500, "请填写修正原因");
-      const q = Number((+f.quantity * +meter.body.multiplier).toFixed(6));
+      const q = Number((+f.quantity * +meter.body.multiplier * Number(meter.body.gjPerTon || 1)).toFixed(6));
       check(Number.isFinite(q) && q < 1e12, "用量超限");
       const rule = (await current("分摊", ref))?.body;
-      const allocation = rule
-        ? rule.title +
-          " " +
-          ((q * +rule.share) / 100).toFixed(4) +
-          " · " +
-          rule.other +
-          " " +
-          ((q * (100 - +rule.share)) / 100).toFixed(4)
-        : "";
+      const parts: { name: string; weight: number }[] = !rule
+        ? []
+        : rule.parts
+          ? JSON.parse(rule.parts)
+          : [
+              { name: rule.title, weight: +rule.share },
+              { name: rule.other, weight: 100 - Number(rule.share) },
+            ];
+      const weight = parts.reduce((n, p) => n + p.weight, 0);
+      let cumulative = 0,
+        allocated = 0;
+      const allocations = parts.map((p, i) => {
+        cumulative += p.weight;
+        const next = i === parts.length - 1 ? q : Number(((q * cumulative) / weight).toFixed(6));
+        const value = Number((next - allocated).toFixed(6));
+        allocated = next;
+        return { name: p.name, value };
+      });
+      const allocation = allocations.map((p) => p.name + " " + p.value).join(" · ");
       await save("读数", key, "待审核", {
         title: meter.body.title,
+        parent: meter.body.parent || "",
+        gjPerTon: meter.body.gjPerTon || "",
+        heatSource: meter.body.heatSource || "",
         month,
         carrier: meter.body.carrier,
         quantity: String(q),
-        split: rule ? JSON.stringify(rule) : "",
+        split: rule ? JSON.stringify({ allocations }) : "",
         reading: f.quantity,
         multiplier: meter.body.multiplier,
         allocation,
@@ -415,8 +527,10 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       return;
     }
     async function calculation() {
+      const reporting = await current("填报", doc.ref);
+      check(!reporting || reporting.state === "已审核", "请先完成当月全部应报表计的填报与审核");
       const waiting = await c.query(
-        "select 1 from portal.entry where org=$1 and is_current and kind in ('读数','工艺') and body->>'month'=$2 and state<>'已审核'",
+        "select 1 from portal.entry where org=$1 and is_current and kind in ('读数','工艺','其他气体') and body->>'month'=$2 and state<>'已审核'",
         [org, doc.ref],
       );
       check(!waiting.rowCount, "本月有待审核或已退回的活动数据，请先处理");
@@ -437,7 +551,25 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       }
       const sum = (scope: number) =>
         String(+detail.reduce((a, b) => a + (b.scope === scope ? Number(b.co2) : 0), 0).toFixed(6));
-      return { title: body.title, s1: sum(1), s2: sum(2), detail: JSON.stringify(detail) };
+      const gas = (
+        await c.query(
+          "select id,body from portal.entry where org=$1 and kind='其他气体' and is_current and state='已审核' and body->>'month'=$2 order by id",
+          [org, doc.ref],
+        )
+      ).rows;
+      const extra = gas.reduce((sum, row) => sum + Number(row.body.equivalent), 0);
+      return {
+        title: body.title,
+        s1: sum(1),
+        s2: sum(2),
+        equivalent: String(+(Number(sum(1)) + extra).toFixed(6)),
+        gasBasis: gas
+          .map(
+            (r) => r.body.gas + " · " + r.body.mass + " kg × " + r.body.gwp + " / 1000 · " + r.body.basis + " #" + r.id,
+          )
+          .join("；"),
+        detail: JSON.stringify(detail),
+      };
     }
     if (op === "calculate" && !park && kind === "核算" && ["待办理", "已退回", "待重算"].includes(state)) {
       await save(kind, doc.ref, "待审核", await calculation());
@@ -453,7 +585,10 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
     if (kind === "核算") {
       const fresh = await calculation();
       const stable = (data: string) => JSON.stringify(JSON.parse(data), (k, v) => (k === "run" ? undefined : v));
-      check(stable(fresh.detail) === stable(body.detail), "核算依据已变动，请退回重算");
+      check(
+        stable(fresh.detail) === stable(body.detail) && (body.gasBasis || "") === fresh.gasBasis,
+        "核算依据已变动，请退回重算",
+      );
     }
     const { batch, record } = await save(kind, doc.ref, kind === "预警" ? "已关闭" : "已审核", {
       ...body,
@@ -462,31 +597,33 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
     if (kind === "读数") {
       const { carrier, month } = body;
       const date = month + "-01";
-      const q = (
-        await c.query(
-          `select sum((body->>'quantity')::numeric) q from portal.entry where id in (
+      if (!body.parent) {
+        const q = (
+          await c.query(
+            `select sum((body->>'quantity')::numeric) q from portal.entry where id in (
              select max(id) from portal.entry where org=$1 and kind='读数' and state='已审核'
-             and body->>'carrier'=$2 and body->>'month'=$3 group by ref
+             and body->>'carrier'=$2 and body->>'month'=$3 and coalesce(body->>'parent','')='' group by ref
            )`,
-          [org, carrier, month],
-        )
-      ).rows[0].q;
-      const previous = (
+            [org, carrier, month],
+          )
+        ).rows[0].q;
+        const previous = (
+          await c.query(
+            `select a.*,b.source_name from fact.energy_activity a left join raw.import_batch b using(batch_id) where node_id=$1 and period_month=$2 and energy_type_code=$3 and is_current and flow in ('receive','consumption')`,
+            [node.node_id, date, carrier],
+          )
+        ).rows;
+        check(
+          previous.every((a) => a.source_name === "双端协同/读数" && a.flow === "consumption" && a.use_type === "fuel"),
+          "已有其他来源的同月同品种数据，请先通过原导入渠道核对，避免覆盖或重复统计",
+        );
         await c.query(
-          `select a.*,b.source_name from fact.energy_activity a left join raw.import_batch b using(batch_id) where node_id=$1 and period_month=$2 and energy_type_code=$3 and is_current and flow in ('receive','consumption')`,
-          [node.node_id, date, carrier],
-        )
-      ).rows;
-      check(
-        previous.every((a) => a.source_name === "双端协同/读数" && a.flow === "consumption" && a.use_type === "fuel"),
-        "已有其他来源的同月同品种数据，请先通过原导入渠道核对，避免覆盖或重复统计",
-      );
-      await c.query(
-        `select engine.upsert_energy($1,$2,$3,'consumption','fuel',$4,default_unit,'manual',$5,$6,'审核通过的表计月用量汇总') from core.energy_type where code=$3`,
-        [node.node_id, date, carrier, q, batch, record],
-      );
-      await c.query("select engine.calc_energy($1,$1)", [date]);
-      await c.query("select engine.calc_carbon('GIP_2026',$1,$1)", [date]);
+          `select engine.upsert_energy($1,$2,$3,'consumption','fuel',$4,default_unit,'manual',$5,$6,'审核通过的表计月用量汇总') from core.energy_type where code=$3`,
+          [node.node_id, date, carrier, q, batch, record],
+        );
+        await c.query("select engine.calc_energy($1,$1)", [date]);
+        await c.query("select engine.calc_carbon('GIP_2026',$1,$1)", [date]);
+      }
       const task = await current("填报", month);
       const pending = (
         await c.query(
@@ -494,7 +631,17 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
           [org, month],
         )
       ).rowCount;
-      if (task && !pending) await save("填报", month, "已审核", task.body);
+      if (task && !pending) {
+        const refs: string[] = JSON.parse(task.body.expectedMeters || "[]");
+        const received = (
+          await c.query(
+            "select ref from portal.entry where org=$1 and kind='读数' and is_current and body->>'month'=$2 and state='已审核'",
+            [org, month],
+          )
+        ).rows.map((r) => r.ref);
+        const missing = refs.filter((ref) => !received.includes(month + "/" + ref));
+        await save("填报", month, missing.length ? "待办理" : "已审核", { ...task.body, missing: missing.join("、") });
+      }
       const calc = await current("核算", month);
       if (calc && calc.state !== "待办理") await save("核算", month, "待重算", { title: calc.body.title });
     }

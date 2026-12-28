@@ -23,13 +23,17 @@ const NAV = [
 
 type Props={children:React.ReactNode;user:string;company?:boolean};
 export default function PlatformShell({ children, user, company }: Props) {
-  if(company)return <Shell user={user} company>{children}</Shell>;
+  const preview=useSearchParams().get("preview");
+  const portal=usePathname()==="/portal";
+  if(company||portal&&preview)return <Shell user={user} company>{children}</Shell>;
   return <HealthProvider><Shell user={user}>{children}</Shell></HealthProvider>;
 }
 
 function Shell({ children, user,company }: Props) {
   const path = usePathname();
   const params = useSearchParams();
+  const preview=company&&path==="/portal"?params.get("preview"):"";
+  const suffix=preview?"&preview="+encodeURIComponent(preview):"";
   const requestedYear = Number(params.get("year"));
   const year = company && !requestedYear ? new Date().getFullYear() : (path === "/energy"||company) && ENERGY_YEARS.some(y => y === requestedYear) ? requestedYear : selectedYear(params.get("year") || undefined);
   const [chatOpen, setChatOpen] = useState(false);
@@ -73,13 +77,13 @@ function Shell({ children, user,company }: Props) {
   return <div className="app" data-chat-open={chatOpen} data-screen={screen ? "overview" : undefined} data-module={path === "/energy" || path === "/carbon" || path === "/diagnosis" || path === "/admin/data" ? "workspace" : undefined}>
     <a className="skip-link" href="#workspace-content">跳转到主要内容</a>
     <aside className="rail" aria-label="主导航">
-      <Link className="rail-logo" href={company?"/portal":`/?year=${year}`} aria-label="返回园区总览">
+      <Link className="rail-logo" href={company?"/portal?section=home&year="+year+suffix:`/?year=${year}`} aria-label="返回园区总览">
         <Image src="/brand/logo-symbol-on-dark.svg" alt="" width={40} height={40} priority unoptimized />
       </Link>
       <nav className="rail-nav">
         {nav.map(({ href, label, title, Icon }) => {
           const on = active?.href === href;
-          return <Link key={href} href={company?href+"&year="+year:`${href}?year=${year}`} className={`rail-item ${on ? "on" : ""}`} aria-current={on ? "page" : undefined} title={title}>
+          return <Link key={href} href={company?href+"&year="+year+suffix:`${href}?year=${year}`} className={`rail-item ${on ? "on" : ""}`} aria-current={on ? "page" : undefined} title={title}>
             {on && <motion.span layoutId="rail-active" className="rail-active" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
             <Icon size={21} /><span>{label}</span>
           </Link>;

@@ -1,8 +1,12 @@
 "use client";
-import { useActionState } from "react";
+import { createContext, useContext, useActionState } from "react";
 import { submit } from "./actions";
 import { useChart } from "@/components/EnergyCharts";
 import { C } from "@/lib/chart-theme";
+const Locked = createContext(false);
+export function AccessMode({ locked, children }: { locked: boolean; children: React.ReactNode }) {
+  return <Locked.Provider value={locked}>{children}</Locked.Provider>;
+}
 export function Form({
   op,
   org,
@@ -16,14 +20,19 @@ export function Form({
   label: string;
   children?: React.ReactNode;
 }) {
+  const locked = useContext(Locked);
   const [msg, action, pending] = useActionState(submit, "");
   return (
-    <form action={action} className="op-fields">
+    <form
+      action={locked ? undefined : action}
+      onSubmit={locked ? (e) => e.preventDefault() : undefined}
+      className="op-fields"
+    >
       <input type="hidden" name="op" value={op} />
       <input type="hidden" name="org" value={org} />
       {id && <input type="hidden" name="id" value={id} />}
       {children}
-      <button disabled={pending}>{pending ? "保存中…" : label}</button>
+      <button disabled={pending || locked}>{pending ? "保存中…" : label}</button>
       {msg && !pending && (
         <span role="status" className={msg === "已保存" ? "ok" : "fail"}>
           {msg}
