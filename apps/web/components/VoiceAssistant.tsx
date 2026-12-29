@@ -1,145 +1,177 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { probeVoice, probeVoiceAssets, voiceBackendUrl } from "@/lib/voice";
+import { streamVoiceInput } from "@/lib/voice-input";
 
-type Overview = { tce: number | null; co2_t: number | null; achieved: number; total: number } | null;
+interface Recording { stop: (submit: boolean) => void }
+const outputRate = 24_000;
 
-const PROJECT_ID = "xinyang-park";
-const YEARS = [2023, 2024, 2025];
-
-/**
- * Mounts the Xiaoyun voice assistant in the browser. Qwen handles speech; platform questions go
- * to the shared Pi manager through voice-project.mjs. The only page action
- * registered here is the same year switch as the year buttons at the top of the page.
- */
-export default function VoiceAssistant({ year, overview, page = "/" }: { year: number; overview: Overview; page?: string }) {
-  const router = useRouter();
-  const mount = useRef<HTMLDivElement>(null);
-  const voiceRef = useRef<any>(null);
-  const pendingYear = useRef<{ year: number; resolve: (v: unknown) => void } | null>(null);
+export function useVoice(send: (text: string, context: AudioContext) => void) {
+  const [transcribing, setTranscribing] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [status, setStatus] = useState("");
+  const [opening, setOpening] = useState(false);
+  const preparing = useRef(false);
+  const transcribe = useRef<ReturnType<typeof streamVoiceInput>>(null);
+  const audio = useRef<AudioContext>(null);
+  const record = useRef<Recording>(null);
+  const spoken = useRef<AbortController>(null);
 
-  const currentPage = useRef(page);
-  currentPage.current = page;
-  const context = () => ({ page, year, profile: "GIP_2026", availableYears: YEARS, overview });
+  useEffect(() => () => {
+    record.current?.stop(false);
+    transcribe.current?.cancel();
+    stopSound();
+  }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    (async () => {
-      try {
-        if (!window.isSecureContext) throw new Error("当前地址不能使用麦克风：请通过可信任的 HTTPS 地址访问网站");
-        if (!(await probeVoiceAssets())) {
-          throw new Error("小云浏览器资源未就绪，请在 apps/web 运行 npm run voice:assets 后刷新页面");
+  function stopSound() {
+    setSpeaking(false);
+    spoken.current?.abort();
+    spoken.current = null;
+    if (audio.current?.state !== "closed") void audio.current?.close();
+    audio.current = null;
+  }
+
+  function openAudio() {
+    stopSound();
+    const context = new AudioContext();
+    audio.current = context;
+    return { context, resumed: context.resume() };
+  }
+
+  async function speak(text: string, unlocked?: AudioContext) {
+    let request: AbortController | undefined;
+    let context: AudioContext | undefined;
+    try {
+      if (unlocked && (audio.current !== unlocked || unlocked.state === "closed")) return;
+      const playback = unlocked ? { context: unlocked, resumed: unlocked.resume() } : openAudio();
+      context = playback.context;
+      request = new AbortController();
+      setSpeaking(true);
+      spoken.current = request;
+      await playback.resumed;
+      const response = await fetch("/api/agent/voice?mode=speak", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text.slice(0, 700) }), signal: request.signal,
+      });
+      if (!response.ok || !response.body) throw new Error("播报失败");
+      const reader = response.body.getReader();
+      let next = context.currentTime + 0.04;
+      let leftover: number | undefined;
+      while (!request.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let bytes = value;
+        if (leftover != null) {
+          bytes = new Uint8Array(value.length + 1);
+          bytes[0] = leftover;
+          bytes.set(value, 1);
         }
-        const backendUrl = voiceBackendUrl();
-        if (window.location.protocol === "https:" && new URL(backendUrl).protocol !== "https:") {
-          throw new Error("HTTPS 网站需要使用 HTTPS/WSS 小云后台地址");
-        }
-        // Without a running backend the SDK would retry its WebSocket and flood the console;
-        // the top-bar status pill already explains how to start it.
-        // The backend may be started after the page opens: keep probing every 15 s until it answers.
-        setStatus("小云未连接：请在 apps/web 运行 npm run voice");
-        while (!(await probeVoice(5000))) {
-          if (disposed) return;
-          setStatus("小云未连接：请在 apps/web 运行 npm run voice");
-          await new Promise((resolve) => window.setTimeout(resolve, 15_000));
-          if (disposed) return;
-        }
-        const { createVoiceAssistant } = await import("@xiaoyun/voice");
-        if (disposed) return;
-        voiceRef.current = createVoiceAssistant({
-          container: mount.current || undefined,
-          projectId: PROJECT_ID,
-          backendUrl,
-          assetBaseUrl: "/xiaoyun/",
-          mode: "live",
-          ui: { position: { right: 22, bottom: 22 } },
-          context: context(),
-          actions: [
-            {
-              name: "switch_year",
-              description: "切换网页总览显示的统计年份（与页面顶部年份按钮相同）",
-              parameters: {
-                type: "object",
-                properties: { year: { type: "integer", enum: YEARS, description: "统计年份" } },
-                required: ["year"],
-                additionalProperties: false,
-              },
-              execute: ({ year: target }: { year: number }) =>
-                new Promise((resolve) => {
-                  pendingYear.current = { year: Number(target), resolve };
-                  const query = new URLSearchParams(window.location.search);
-                  query.set("year", String(Number(target)));
-                  router.push(`${currentPage.current}?${query}`);
-                }),
-            },
-          ],
-          onEvent(event: any) {
-            if (event.type === "error") {
-              console.warn("[xiaoyun]", event.message);
-              if (!disposed && event.message) setStatus(`小云语音错误：${event.message}`);
-            }
-          },
-        });
-        // The SDK has no public avatar option. Its open shadow root lets the host
-        // replace only the artwork, retaining the SDK's buttons, dragging and voice lifecycle.
-        const shadow = mount.current?.querySelector("xiaoyun-voice")?.shadowRoot;
-        if (shadow) {
-          const style = document.createElement("style");
-          style.dataset.parkAvatar = "carbon-cloud";
-          style.textContent = `
-            .xy-widget { --xy-size:104px; }
-            .xy-character-button, .xy-character-button:hover, .xy-character-button:active,
-            .xy-widget[data-dragging=true] .xy-character-button {
-              border:0; border-radius:0; background:transparent; box-shadow:none; backdrop-filter:none;
-            }
-            .xy-character-button::before {
-              inset:0; border:0; border-radius:0;
-              background:center / contain no-repeat url('/mascots/carbon-cloud/animation.gif?v=0.44.1');
-              z-index:2;
-            }
-            .xy-character-button::after { display:none; }
-            .xy-character-svg { opacity:0; }
-            .xy-character-halo { inset:18px; border-radius:50%; box-shadow:0 0 26px #c5f05c22; }
-            .xy-character-button:focus-visible { outline:2px solid #c5f05c; outline-offset:3px; }
-            @media (max-width:900px) {
-              .xy-widget { right:14px!important; --xy-size:76px; }
-              .xy-widget[data-state=mic_off] .xy-status[data-error=false] { display:none; }
-            }
-            @media (prefers-reduced-motion:reduce) {
-              .xy-character-button::before { background-image:url('/mascots/carbon-cloud/poster.png?v=0.44.1'); }
-            }
-          `;
-          shadow.appendChild(style);
-        }
-        setStatus("");
-      } catch (err) {
-        setStatus(`小云未连接：${err instanceof Error ? err.message : String(err)}`);
+        leftover = bytes.length % 2 ? bytes[bytes.length - 1] : undefined;
+        if (bytes.length < 2) continue;
+        const buffer = context.createBuffer(1, Math.floor(bytes.length / 2), outputRate);
+        const words = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const channel = buffer.getChannelData(0);
+        for (let i = 0; i < channel.length; i++) channel[i] = words.getInt16(i * 2, true) / 32768;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        next = Math.max(next, context.currentTime + 0.02);
+        source.start(next);
+        next += buffer.duration;
       }
-    })();
-    return () => {
-      disposed = true;
-      voiceRef.current?.destroy();
-      voiceRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // After the server re-renders with the new year, update the voice context and finish a pending switch_year.
-  useEffect(() => {
-    voiceRef.current?.updateContext(context());
-    if (pendingYear.current?.year === year) {
-      pendingYear.current.resolve({ year });
-      pendingYear.current = null;
+      window.setTimeout(() => { if (spoken.current === request) stopSound(); }, Math.max(0, (next - context.currentTime) * 1000 + 100));
+    } catch {
+      if (!request?.signal.aborted) { setStatus("语音播报暂不可用。"); }
+      if (spoken.current === request) stopSound();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, overview, page]);
+  }
 
-  useEffect(() => {
-    (window as any).xiaoyun = { submitText: (t: string) => voiceRef.current?.submitText(t) };
-  }, []);
+  async function microphone() {
+    if (record.current) { record.current.stop(true); return; }
 
-  return <><div ref={mount} className="voice-assistant-mount" />{status ? <div className="voice-status">{status}</div> : null}</>;
+    if (preparing.current || transcribe.current) return;
+    if (!navigator.mediaDevices) {
+      setStatus("麦克风不可用，请输入文字。");
+      return;
+    }
+    setOpening(true);
+    preparing.current = true;
+    setStatus("");
+    let stream: MediaStream | undefined;
+    try {
+      const unlock = openAudio();
+      void unlock.resumed.catch(() => {});
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      const { context } = unlock;
+      if (audio.current !== context) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      await unlock.resumed;
+      const capture = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      const silent = context.createGain();
+      silent.gain.value = 0;
+      const recording = stream;
+      const upload = streamVoiceInput(context.sampleRate, (partial) => setStatus(partial));
+      transcribe.current = upload;
+      let sampleCount = 0;
+      processor.onaudioprocess = (event) => {
+        const samples = Float32Array.from(event.inputBuffer.getChannelData(0));
+        sampleCount += samples.length;
+        upload.append(samples);
+      };
+      capture.connect(processor);
+      processor.connect(silent);
+      silent.connect(context.destination);
+      const timer = window.setTimeout(() => record.current?.stop(true), 12000);
+      record.current = {
+        stop(submit) {
+          window.clearTimeout(timer);
+          record.current = null;
+          setListening(false);
+          processor.onaudioprocess = null;
+          processor.disconnect();
+          silent.disconnect();
+          capture.disconnect();
+          recording.getTracks().forEach((track) => track.stop());
+          if (!submit || sampleCount < context.sampleRate / 10) {
+            upload.cancel();
+            transcribe.current = null;
+            if (audio.current === context) stopSound();
+            if (submit) { setStatus("录音太短，请再说一次。"); }
+            return;
+          }
+          setTranscribing(true);
+          setStatus("正在转写…");
+
+          void upload.finish().then((text) => {
+            if (upload.signal.aborted) return;
+            if (text) { setStatus(""); send(text, context); }
+            else {
+              setStatus("未听清，请再说一次。");
+              if (audio.current === context) stopSound();
+            }
+          }).catch((error: unknown) => {
+            if (transcribe.current === upload) {
+              setStatus(error instanceof Error ? error.message : "未能识别语音，可以重试或输入文字。");
+              if (audio.current === context) stopSound();
+            }
+          }).finally(() => {
+            if (transcribe.current === upload) transcribe.current = null;
+            setTranscribing(false);
+          });
+        },
+      };
+      setListening(true);
+
+    } catch {
+      stream?.getTracks().forEach((track) => track.stop());
+      stopSound();
+      setStatus("麦克风不可用，可以输入文字。");
+    } finally { setOpening(false); preparing.current = false; }
+  }
+
+  return { status, listening, speaking, transcribing, opening, microphone, speak, stopSound, setStatus };
 }

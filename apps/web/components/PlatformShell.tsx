@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import ChatPanel from "./ChatPanel";
-import VoiceAssistant from "./VoiceAssistant";
+
 import { HealthProvider, useHealth } from "./HealthContext";
 import { IconAdmin, IconCarbon, IconChat, IconClose, IconDiagnosis, IconDirectory, IconEnergy, IconLogout, IconMoon, IconOverview, IconSun } from "./icons";
 import { ENERGY_YEARS, selectedYear } from "@/lib/workspace";
@@ -91,7 +91,7 @@ function Shell({ children, user,company }: Props) {
       </nav>
       {!company&&<div className="rail-bottom">
         <button type="button" ref={chatButton} className={`rail-item manager-launch ${chatOpen ? "on" : ""}`} aria-expanded={chatOpen} onClick={() => setChatOpen((open) => !open)} title="小云总管 · 跨板块调度助手">
-          <IconChat size={24} /><span>问总管</span>
+          <IconChat size={24} /><span>总管</span>
         </button>
       </div>}
     </aside>
@@ -117,12 +117,12 @@ function Shell({ children, user,company }: Props) {
     <AnimatePresence>
       {chatOpen && <motion.section className="assistant-drawer" aria-label="小云总管助手"
         initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 40 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
-        <div className="assistant-bar"><div><b>小云 · 园区总管</b><small>按板块调度，可跨板块追问</small></div>
+        <div className="assistant-bar"><div><b>小云 · 园区总管</b><small>页面操作 · 图表分析 · 能碳诊断</small></div>
           <button type="button" className="icon-btn" aria-label="关闭数据助手" onClick={() => { setChatOpen(false); chatButton.current?.focus(); }}><IconClose /></button></div>
-        <ChatPanel />
+        <ChatPanel year={year} />
       </motion.section>}
     </AnimatePresence>
-    {!company&&<VoiceAssistant year={year} overview={null} page={path} />}
+    {!company && !chatOpen && <button className="manager-mascot" type="button" title="小云总管 · 语音或文字下达任务" aria-label="打开小云总管" onClick={() => setChatOpen(true)} />}
   </div>;
 }
 
@@ -140,7 +140,7 @@ function StatusPill() {
   const rows = [
     { name: "园区数据库", ok: health.db.ok, detail: health.db.ok ? `PostgreSQL · ${health.db.ms} ms` : health.db.error || "未检测" },
     { name: "AI 数据助手", ok: health.agent.ok, detail: health.agent.ok ? "DeepSeek 模型密钥已配置" : "未配置 DEEPSEEK_API_KEY，文字助手暂不可用" },
-    { name: "小云语音", ok: health.voice.ok, detail: health.voice.ok ? "语音后台在线" : "语音后台未启动（npm run voice）" },
+    { name: "小云语音", ok: health.voice.ok, detail: health.voice.ok ? "千问 Realtime 已配置" : "千问语音未配置或服务无法访问" },
   ];
   return <div className="status" ref={host}>
     <button type="button" className={`status-pill ${level}`} onClick={() => setOpen((value) => !value)} aria-expanded={open}>

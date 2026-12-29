@@ -1,0 +1,101 @@
+import { StringEnum, Type } from "@earendil-works/pi-ai";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { getChartData, type ChartData } from "./charts.js";
+import { getDiagnosisLoop } from "./diagnosis-loop.js";
+
+const pages = {
+  园区总览: ["/"], 数字孪生: ["/energy","heat"], 用能分析: ["/energy","consumption"],
+  能流网络: ["/energy","flow"], 绿能利用: ["/energy","renewable"], 能效对标: ["/energy","intensity"],
+  排放分析: ["/carbon","analysis"], 产品碳足迹: ["/carbon","product"], 碳流网络: ["/carbon","flow"],
+  减排管理: ["/carbon","targets"], 碳资产: ["/carbon","asset"],
+  问题诊断: ["/diagnosis","diagnose"], 定位溯源: ["/diagnosis","locate"], 对标评价: ["/diagnosis","evaluate"],
+  策略生成: ["/diagnosis","strategy"], 效果预测: ["/diagnosis","effect"],
+  企业名录: ["/enterprises"], 数据管理: ["/admin/data"], 数据治理: ["/admin"], 指标配置: ["/admin/indicators"],
+} as const;
+const metrics = ["月度综合能耗", "月度碳排放", "能源结构", "企业能耗排名"] as const;
+type Metric = typeof metrics[number];
+export type ManagerAction =
+  | { kind: "navigate"; title: string; href: string }
+  | { kind: "chart"; title: string; unit: string; style: "bar" | "line"; rows: { name: string; value: number | null }[] }
+  | { kind: "diagnosis"; title: string; href: string; findings: string[]; strategies: string[]; gaps: string[]; forecast: string };
+
+export function destination(title: string, year: number): ManagerAction {
+  if (!Object.hasOwn(pages, title)) throw new Error("未知页面");
+  const [path, tab] = pages[title as keyof typeof pages];
+  const first = path === "/energy" ? 2021 : 2023;
+  if (!Number.isInteger(year) || year < first || year > Math.max(2025, new Date().getFullYear()))
+    throw new Error("此页不支持该年份，起始年为" + first);
+  return { kind: "navigate", title: year + " 年 · " + title, href: path + "?year=" + year + (tab ? "&tab=" + tab : "") };
+}
+
+export function chartAction(metric: Metric, data: ChartData): ManagerAction {
+  const carbon = metric === "月度碳排放";
+  const rows = metric === "能源结构" ? data.structure.map(r => ({ name:r.name, value:r.tce }))
+    : metric === "企业能耗排名" ? data.ranking.slice(0, 10).map(r => ({ name:r.name, value:r.tce }))
+    : data.monthly.filter(r => r.month.startsWith(data.year + "-")).map(r => ({
+        name: Number(r.month.slice(5)) + "月", value: carbon ? r.co2_t : r.tce,
+      }));
+  if (!rows.some(r => r.value != null)) throw new Error("所选年份暂无该指标数据，不可按零处理");
+  return { kind:"chart", title:data.year + " 年 · " + metric, unit:carbon ? "tCO₂" : "tce",
+    style:metric.startsWith("月度") ? "line" : "bar", rows };
+}
+
+function result(action: ManagerAction, evidence?: unknown) {
+  return { content:[{ type:"text" as const, text:JSON.stringify(evidence ?? action) }], details:{ action } };
+}
+
+const year = Type.Integer({minimum:2021, maximum:Math.max(2025, new Date().getFullYear())});
+const navigate = Type.Object({ page:StringEnum(Object.keys(pages)), year });
+const plot = Type.Object({ metric:StringEnum([...metrics]), year });
+const diagnose = Type.Object({ year:Type.Integer({minimum:2023, maximum:Math.max(2025, new Date().getFullYear())}) });
+
+const openPage: AgentTool<typeof navigate> = {
+  name:"open_workspace", label:"打开工作区", parameters:navigate,
+  description:"仅在用户要求打开、切换、返回页面或切换年份时调用。能源默认数字孪生，碳排默认排放分析。仅能源支持2021和2022。",
+  async execute(_, args) { return result(destination(args.page, args.year)); },
+};
+const chart: AgentTool<typeof plot> = {
+  name:"plot_metric", label:"生成园区图表", parameters:plot,
+  description:"生成指定年度的园区真实数据图表。企业能耗排名展示前十。多指标或多年份分别调用。",
+  async execute(_, args) { return result(chartAction(args.metric, await getChartData(args.year))); },
+};
+const diagnosis: AgentTool<typeof diagnose> = {
+  name:"run_diagnosis", label:"执行能碳诊断", parameters:diagnose,
+  description:"按页面规则对园区与企业运行年度诊断、定位问题、匹配策略并计算次年情景预测。返回重点样例和整体效果，不修改业务数据。",
+  async execute(_, args) {
+    const { findings, strategies, effect, gaps, matrix } = await getDiagnosisLoop(args.year);
+    if (!matrix.length || !matrix.some(r => Object.values(r.results).some(v => v !== "na")))
+      throw new Error("该年缺少可诊断数据");
+    const priorities = { high:0, warning:1, info:2 };
+    const top = findings.sort((a,b) => priorities[a.severity]-priorities[b.severity]).slice(0,5);
+    const options = strategies.sort((a,b) => b.co2Reduction-a.co2Reduction).slice(0,5);
+    const action: ManagerAction = {
+      kind:"diagnosis", title:args.year + " 年 · " + findings.length + " 项问题，" + strategies.length + " 项候选策略",
+      href:"/diagnosis?year=" + args.year + "&tab=diagnose",
+      findings:top.map(f => f.objectName + " · " + f.title + "（" + f.evidence + "）"),
+      strategies:options.map(s => s.enterpriseName + " · " + s.name + "，预计减排 " + s.co2Reduction + " tCO₂"),
+      gaps:gaps.slice(0,3),
+      forecast:effect.withStrategiesCo2 == null ? "缺少次年排放预测" :
+        effect.nextYear + " 年策略情景排放 " + effect.withStrategiesCo2 + " tCO₂",
+    };
+    return result(action, { ...action, effect, note:"问题与策略各最多展示五项，效果为情景测算" });
+  },
+};
+export const managerActions = [openPage, chart, diagnosis];
+
+// Only exact navigation commands bypass the model. Leave questions and compound requests to Pi.
+export function requestedNavigation(message: string, context: {page?:string; tab?:string; year?:number} = {}) {
+  const match = message.replace(/\s/g,"").match(/^(?:小云[，,]?)?(?:请)?(?:帮我)?(?:打开|切换到?|切到|跳转到?|进入|回到|返回)(?:(20\d{2})年?)?([\u4e00-\u9fff]*)[。！!]?$/);
+  if (!match) return;
+  const [, explicit, label] = match;
+  const aliases: Record<string,string> = {
+    总览:"园区总览", 首页:"园区总览", 能源:"数字孪生", 能源管理:"数字孪生",
+    碳排:"排放分析", 碳排管理:"排放分析", 碳管理:"排放分析", 诊断:"问题诊断",
+    综合诊断:"问题诊断", 名录:"企业名录", 后台:"数据管理", 指标体系:"指标配置",
+  };
+  const current = Object.entries(pages).find(([, [path, tab]]) =>
+    path === context.page && (!context.tab || context.tab === tab));
+  const title = label ? aliases[label] ?? label : explicit && current?.[0];
+  if (!title || !Object.hasOwn(pages, title)) return;
+  return destination(title, explicit ? Number(explicit) : context.year ?? 2025);
+}

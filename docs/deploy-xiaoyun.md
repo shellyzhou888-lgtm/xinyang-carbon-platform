@@ -1,4 +1,10 @@
-# 小云服务器部署
+# 小云总管同源部署
+
+自 v0.72.0 起，网站从 `apps/web` 运行 Next.js，使用支持带鉴权请求头的 WebSocket 的 Node.js（本次测试为 26.13.1）。在网站服务端配置 `DASHSCOPE_API_KEY`，按需填写 `DASHSCOPE_WORKSPACE_ID` 或 `DASHSCOPE_REALTIME_URL`。未配置密钥时兼容该目录的本地 `.env.xiaoyun` 密钥及 QWEN_REALTIME_URL。默认模型为 `qwen-audio-3.1-realtime-plus`，音色为 `longanqian_v3.1`。可覆盖项见 `apps/web/.env.example`。不要将凭据提交、打包或暴露到浏览器。
+
+保留项目根目录的 DATABASE_URL、DEEPSEEK_API_KEY 和网站登录设置。执行 `npm run build` 和 `npm start`。开发使用 `npm run dev`。无需单独启动 8766。通过 HTTPS 或 localhost 访问，授予麦克风权限。将 /api/agent、/api/agent/voice 和 /api/health 转发给网站，关闭响应缓冲。录音会话和总管上下文驻留内存，多实例需要会话保持。登录后检查语音状态并用“打开能源管理”验证录音、跳转和播报。
+
+## 旧版独立服务存档
 
 小云源码在公开仓库 [`xiaoyun-voice`](https://github.com/shellyzhou888-lgtm/xiaoyun-voice)，网站依赖在 `apps/web/package.json` 中固定为 `v1.0.0-beta.1-power-earth.4`。该标签现可公开读取，服务器安装网站依赖无需小云仓库凭据；源码和构建产物由安装过程取得，不需要把本机 `node_modules`、`backend/` 或语音运行数据提交到本仓库。
 

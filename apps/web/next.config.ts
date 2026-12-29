@@ -7,6 +7,7 @@ const repoRoot = path.resolve(import.meta.dirname, "../..");
 const nextConfig: NextConfig = {
   distDir: process.env.PORTAL_TRIAL === "1" ? ".next-trial" : ".next",
   turbopack: { root: repoRoot },
+  outputFileTracingExcludes: { "/api/agent/voice": ["./.env.xiaoyun"] },
   outputFileTracingRoot: repoRoot,
   // The database agent (pg, Pi, DeepSeek) runs in Node on the server and is loaded as-is, not bundled.
   serverExternalPackages: ["@xinyang/db-agent", "pg", "@earendil-works/pi-ai", "@earendil-works/pi-agent-core"],

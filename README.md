@@ -18,7 +18,7 @@
 | `docs/frontend-workspaces.md` | 5个工作区的页面结构、只读数据接口、模拟数据标识与当前验证 |
 | `docs/enterprise-directory-review.md` | 29条企业/品牌/项目公开核验记录、15个POI、Logo来源与名称争议 |
 | `docs/web-and-voice.md` | 网站（Next.js）与小云语音接入：结构、为什么这样拆、本机启动、测试记录 |
-| `docs/deploy-xiaoyun.md` | 小云服务器部署：公开 GitHub 依赖、环境变量、HTTPS/WebSocket 代理与验证 |
+| `docs/deploy-xiaoyun.md` | 小云同源部署与旧版独立语音服务说明 |
 | `docs/data-inventory.md` | **数据清单**：哪些数据已导入（真实/公开）、哪些是模拟估值、哪些尚缺，以及当前计算结果 |
 | `docs/data-agent-and-api-assessment.md` | 高德天气与 NASA POWER 气象/辐照入库、自动同步、质量核验及数据源边界 |
 | `docs/public-data-replacement-assessment.md` | 模拟数据公开来源替换评估：已核验身份、待取证数值、10 家企业采集重点、资源环境来源与口径限制 |
@@ -38,7 +38,7 @@
 | `data/simulated/` | 模拟占位数据：假设文件 `assumptions.json` 与按模板生成的 Excel（以 estimated 导入） |
 | `data/public/` | 公开渠道获得的真实数值（按模板整理） |
 | `templates/` | 数据导入 Excel 模板（由 `scripts/generate_import_templates.py` 从数据库配置生成） |
-| `apps/web/` | 网站（Next.js 16）：登录页与总览、能源、碳、综合诊断、后台5个工作区及公开企业名录；数据库Agent与小云助手；`npm run voice` + `npm run dev`，http://localhost:3001（登录账户见 `apps/web/.env.local`） |
+| `apps/web/` | 网站（Next.js 16）：登录页与总览、能源、碳、综合诊断、后台5个工作区及公开企业名录；数据库Agent与小云助手；`npm run dev`（内置千问实时语音），http://localhost:3001（登录账户见 `apps/web/.env.local`） |
 | `packages/forecast/` | 能耗与碳排放月度预测（Python + PyTorch，Chronos-2）：`forecast.py backtest` / `run --write` |
 | `packages/db-agent/` | 数据库 Agent（TypeScript，Pi 架构）：`npm run chat`；同时供网站和小云语音调用 |
 | `packages/ingest/` | Excel 导入工具（TypeScript）：解析模板 → 入湖 → 调用数据库引擎；`npm run ingest` / `npm run calc` |

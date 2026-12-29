@@ -1,14 +1,5 @@
-# 将 192.168.1.10 改为服务器在局域网内的固定 IP。
-# Caddy 监听 443；网站和小云进程仍分别监听本机 3001、8766。
+# 将 192.168.1.10 改为服务器在局域网内的固定 IP。总管及实时语音由网站同源提供。
 https://192.168.1.10 {
     tls internal
-
-    @xiaoyun path /voice /api/health
-    handle @xiaoyun {
-        reverse_proxy 127.0.0.1:8766
-    }
-
-    handle {
-        reverse_proxy 127.0.0.1:3001
-    }
+    reverse_proxy 127.0.0.1:3001
 }
