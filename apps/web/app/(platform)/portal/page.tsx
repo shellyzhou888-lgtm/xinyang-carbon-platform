@@ -92,7 +92,7 @@ function Field({
         step={type === "number" ? "any" : undefined}
         min={type === "number" ? 0 : undefined}
         maxLength={500}
-        autoComplete={type === "password" ? "new-password" : "off"}
+        autoComplete={name === "currentPassword" ? "current-password" : type === "password" ? "new-password" : "off"}
       />
     </label>
   );
@@ -170,6 +170,23 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
     p = await searchParams,
     preview = !s.org && typeof p.preview === "string" ? p.preview : "",
     park = !s.org && !preview;
+  if (s.org && (s.mustChange || p.tab === "settings")) {
+    return (
+      <div className="ops">
+        <PageHeading eyebrow="ACCOUNT SETTINGS" title="设置" description={`企业管理端 · ${s.user}`} />
+        <Panel title="修改登录密码" subtitle={s.mustChange
+          ? "首次登录请先修改初始密码。修改后使用新密码重新登录，即可进入企业工作台。"
+          : "修改后所有已登录的设备均需使用新密码重新登录。"}>
+          <Form org={s.org} op="password" label="保存并重新登录">
+            <Field name="currentPassword" label="当前密码" type="password" />
+            <Field name="password" label="新密码（12 至 128 位）" type="password" />
+            <Field name="confirmPassword" label="确认新密码" type="password" />
+          </Form>
+        </Panel>
+        {!s.mustChange && <Link className="btn" href="/portal">返回企业工作台</Link>}
+      </div>
+    );
+  }
   const year = ENERGY_YEARS.some((y) => y === Number(p.year)) ? Number(p.year) : new Date().getFullYear();
   let data: PortalData;
   try {
@@ -821,9 +838,6 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         {tab === "profile" && (
           <>
             {org.startsWith("DIR_")&&<p role="status">尚未关联核算对象，可先维护企业档案。园区核实核算边界前不汇入园区统计。</p>}
-            {s.org&&<Panel title="登录密码" subtitle="修改后需要使用新密码重新登录。"><Form org={org} op="password" label="修改并退出">
-              <Field name="currentPassword" label="原密码" type="password"/><Field name="password" label="新密码（至少 12 位）" type="password"/><Field name="confirmPassword" label="确认新密码" type="password"/>
-            </Form></Panel>}
             {panel(
               "基础与碳管理信息",
               <Form org={org} op="profile" label={park ? "确认档案" : "提交审核"}>
@@ -905,7 +919,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               "企业账号授权",
               <Form org={org} op="account" label="创建 / 重置">
                 <Field name="login" label="登录名" />
-                <Field name="password" label="新密码（至少 12 位）" type="password" />
+                <Field name="password" label="密码（新建留空使用初始密码，重置至少 12 位）" type="password" optional />
               </Form>,
               "同名账号将重置密码并重新启用，旧会话失效。企业账号只能办理本企业业务。",
             )}

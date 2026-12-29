@@ -7,7 +7,7 @@ const encoder = new TextEncoder();
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromB64url = (text: string) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-export type Session = { user: string; org?: string; revision?: number; exp: number };
+export type Session = { user: string; org?: string; revision?: number; mustChange?: boolean; exp: number };
 
 export function authConfigured() {
   return Boolean(process.env.AUTH_SECRET && process.env.AUTH_USERNAME && process.env.AUTH_PASSWORD);

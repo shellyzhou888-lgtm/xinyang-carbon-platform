@@ -34,15 +34,17 @@ try{
    if(existing.some(e=>e.org===row.code))continue;
    const login=row.entry_id.toLowerCase();
    assert(/^[a-z0-9_]{3,60}$/.test(login)&&login!==user&&!existing.some(e=>e.login===login));
-   const password=randomBytes(18).toString("base64url");
+   const initial=!trial && Boolean(process.env.ENTERPRISE_INITIAL_PASSWORD);
+   const password=initial?process.env.ENTERPRISE_INITIAL_PASSWORD:randomBytes(18).toString("base64url");
    const fd=openSync(join(folder,login+".txt"),"wx",0o600);
    try{
-     writeSync(fd,[trial?"本机演练库":"正式库",row.name,login,password,"首次登录后请在 管理 → 企业档案 修改密码。"].join("\n")+"\n");
+     writeSync(fd,[trial?"本机演练库":"正式库",row.name,login,initial?"请向园区领取初始密码":password,"登录后在 设置 → 修改登录密码 中改密。"].join("\n")+"\n");
      fsyncSync(fd);
    }finally{closeSync(fd)}
-   await portalWrite({user},{op:"account",org:row.code,login,password,createOnly:"yes"});
+   await portalWrite({user},{op:"account",org:row.code,login,password:initial?"":password,createOnly:"yes"});
    const binding=await companyLogin(login,password);
    assert.equal(binding?.org,row.code);
+   if(initial){assert(binding.mustChange);created++;continue;}
    const own=await portalData({user:login,...binding},2025);
    assert(own.companies.length===1&&own.companies[0].code===row.code&&own.rows.every(r=>r.org===row.code));
    created++;

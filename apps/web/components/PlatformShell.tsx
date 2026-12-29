@@ -106,6 +106,7 @@ function Shell({ children, user,company }: Props) {
           {company?<span className="chip">企业管理端</span>:<StatusPill />}
           <Clock />
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          {company && !preview && <Link className="chip" href="/portal?tab=settings" title="修改登录密码">设置</Link>}
           <UserMenu user={user} />
         </div>
       </header>

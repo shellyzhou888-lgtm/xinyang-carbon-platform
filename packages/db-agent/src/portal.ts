@@ -44,9 +44,9 @@ export async function companyLogin(user: string, password: string) {
   const [salt, key] = a?.verifier.split(".") ?? ["missing", ""];
   const result = await digest(password, salt);
   if (a && timingSafeEqual(result, Buffer.from(key, "hex")))
-    return { org: String(a.org), revision: Number(a.revision) };
+    return { org: String(a.org), revision: Number(a.revision), mustChange: salt.startsWith("initial-") };
 }
-async function authorize(c: PoolClient, s: Identity) {
+async function authorize(c: PoolClient, s: Identity, changingPassword = false) {
   if (!s.org) {
     check(s.user === process.env.AUTH_USERNAME, "园区账号已失效");
     return;
@@ -54,8 +54,8 @@ async function authorize(c: PoolClient, s: Identity) {
   check(
     (
       await c.query(
-        "select 1 from portal.account a join portal.members n on n.code=a.org where login=$1 and org=$2 and revision=$3 and active and is_active and node_type='enterprise'",
-        [s.user, s.org, s.revision],
+        "select 1 from portal.account a join portal.members n on n.code=a.org where login=$1 and org=$2 and revision=$3 and ($4 or verifier not like 'initial-%') and active and is_active and node_type='enterprise'",
+        [s.user, s.org, s.revision, changingPassword],
       )
     ).rowCount,
     "该账号已变更，请退出后重新登录",
@@ -176,7 +176,7 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
   connect();
   return write("green_app", async (c) => {
     await c.query("select pg_advisory_xact_lock(7126035)");
-    await authorize(c, s);
+    await authorize(c, s, f.op === "password");
     const org = s.org || f.org;
     const park = !s.org;
     const node = (
@@ -298,17 +298,21 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
         /^[a-zA-Z0-9_.@-]{3,64}$/.test(f.login) && f.login !== process.env.AUTH_USERNAME,
         "账号格式错误或与园区账号重复",
       );
-      const old = (await c.query("select org from portal.account where login=$1", [f.login])).rows[0];
+      const old = (await c.query("select org,revision,active from portal.account where login=$1 for update", [f.login])).rows[0];
+      if (f.initialOnly === "yes") check(old?.active && old.revision === 1, "账号状态已变更，跳过初始化");
       check(!(old && f.createOnly==="yes"),"账号已存在，已保留原凭据");
       check(!old || old.org === org, "该账号已绑定其他企业");
       if (f.disable === "yes" && old)
         await c.query("update portal.account set active=false,revision=revision+1 where login=$1", [f.login]);
       else {
-        check(f.password?.length >= 12 && f.password.length <= 128, "密码需为 12 至 128 位");
-        const salt = randomBytes(16).toString("hex");
+        const initial = !f.password && (f.initialOnly === "yes" || !old);
+        const password = initial ? process.env.ENTERPRISE_INITIAL_PASSWORD : f.password;
+        check(password && password.length >= (initial ? 8 : 12) && password.length <= 128,
+          "新建账号可使用已配置的初始密码，重置密码需为 12 至 128 位");
+        const salt = (initial ? "initial-" : "") + randomBytes(16).toString("hex");
         await c.query(
           "insert into portal.account(login,org,verifier) values($1,$2,$3) on conflict(login) do update set verifier=excluded.verifier,active=true,revision=portal.account.revision+1",
-          [f.login, org, salt + "." + (await digest(f.password, salt)).toString("hex")],
+          [f.login, org, salt + "." + (await digest(password, salt)).toString("hex")],
         );
       }
       await save("账号", f.login, f.disable === "yes" ? "停用" : old ? "重置" : "启用", { title: f.login });
