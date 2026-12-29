@@ -1,6 +1,6 @@
 /** Signed sessions. Enterprise membership is rechecked on database access. */
 
-export const SESSION_COOKIE = "xy_session";
+export const SESSION_COOKIE = process.env.PORTAL_TRIAL==="1"?"xy_trial_session":"xy_session";
 export const SESSION_HOURS = 12;
 
 const encoder = new TextEncoder();

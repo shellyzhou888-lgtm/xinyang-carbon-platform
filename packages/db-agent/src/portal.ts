@@ -36,7 +36,7 @@ export async function companyLogin(user: string, password: string) {
     async (c) =>
       (
         await c.query(
-          "select a.* from portal.account a join core.org_node n on n.code=a.org where login=$1 and active and is_active and node_type='enterprise'",
+          "select a.* from portal.account a join portal.members n on n.code=a.org where login=$1 and active and is_active and node_type='enterprise'",
           [user],
         )
       ).rows[0],
@@ -54,7 +54,7 @@ async function authorize(c: PoolClient, s: Identity) {
   check(
     (
       await c.query(
-        "select 1 from portal.account a join core.org_node n on n.code=a.org where login=$1 and org=$2 and revision=$3 and active and is_active and node_type='enterprise'",
+        "select 1 from portal.account a join portal.members n on n.code=a.org where login=$1 and org=$2 and revision=$3 and active and is_active and node_type='enterprise'",
         [s.user, s.org, s.revision],
       )
     ).rowCount,
@@ -103,7 +103,7 @@ async function lines(c: PoolClient, org: string | null, year: number, ready = tr
     round((e.body->>'quantity')::numeric*(e.body->>'rate')::numeric,6)::float co2,
     concat(e.body->>'rate',' tCO₂/',e.body->>'unit',' · ',e.body->>'basis') factor,
     e.batch_id::text batch,'工艺' source,e.id::text run,'P'||e.id activity,e.body->>'boundary' boundary
-    from portal.entry e join core.org_node n on n.code=e.org
+    from portal.entry e join portal.members n on n.code=e.org
     where e.kind='工艺' and e.state='已审核' and not exists (select 1 from portal.entry newer where newer.org=e.org and newer.kind=e.kind and newer.ref=e.ref and newer.state='已审核' and newer.id>e.id) and ($1::text is null or e.org=$1)
       and left(e.body->>'month',4)=$2 order by e.id`,
       [org, String(year)],
@@ -126,7 +126,7 @@ export async function portalData(s: Identity, year: number, archive = "", previe
     );
     const companies = (
       await c.query<{ code: string; name: string; address: string; credit_code: string; products: string }>(
-        `select n.code,n.name,p.address,p.credit_code,p.main_products::text products from core.org_node n left join core.enterprise_profile p using(node_id) where n.node_type='enterprise' and n.is_active and ($1::text is null or n.code=$1) order by n.code`,
+        `select n.code,n.name,p.address,p.credit_code,p.main_products::text products from ${ready?"portal.members":"core.org_node"} n left join core.enterprise_profile p using(node_id) where n.node_type='enterprise' and n.is_active and ($1::text is null or n.code=$1) order by n.code`,
         scope,
       )
     ).rows;
@@ -181,11 +181,12 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
     const park = !s.org;
     const node = (
       await c.query(
-        "select node_id,name from core.org_node where code=$1 and is_active and (node_type='enterprise' or code='XYEDZ')",
+        "select node_id,name from portal.members where code=$1 and is_active and (node_type='enterprise' or code='XYEDZ')",
         [org],
       )
     ).rows[0];
     check(node && (org !== "XYEDZ" || f.op === "report"), "请选择已建档企业");
+    check(node.node_id||["account","password","profile","alert","respond","approve","reject"].includes(f.op),"该企业尚未绑定核算对象，请先在园区核实核算边界");
     const current = async (kind: string, ref: string): Promise<Entry | undefined> =>
       (
         await c.query(`select ${columns} from portal.entry where org=$1 and kind=$2 and ref=$3 and is_current`, [
@@ -282,6 +283,15 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       if (task && task.state !== "待办理") await save("核算", month, "待重算", { title: task.body.title });
       return;
     }
+    if(op==="password"&&!park){
+      const old=(await c.query("select verifier from portal.account where login=$1 for update",[s.user])).rows[0];
+      const [salt,key]=old.verifier.split(".");
+      check(timingSafeEqual(await digest(f.currentPassword||"",salt),Buffer.from(key,"hex")),"当前密码不正确");
+      check(f.password?.length>=12&&f.password.length<=128&&f.password!==f.currentPassword&&f.password===f.confirmPassword,"新密码需为 12 至 128 位，两次输入一致且与旧密码不同");
+      const nextSalt=randomBytes(16).toString("hex");
+      await c.query("update portal.account set verifier=$1,revision=revision+1 where login=$2",[nextSalt+"."+(await digest(f.password,nextSalt)).toString("hex"),s.user]);
+      await save("账号",s.user,"已修改密码",{title:s.user});return;
+    }
     if (op === "account" && park) {
       need("login");
       check(
@@ -289,6 +299,7 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
         "账号格式错误或与园区账号重复",
       );
       const old = (await c.query("select org from portal.account where login=$1", [f.login])).rows[0];
+      check(!(old && f.createOnly==="yes"),"账号已存在，已保留原凭据");
       check(!old || old.org === org, "该账号已绑定其他企业");
       if (f.disable === "yes" && old)
         await c.query("update portal.account set active=false,revision=revision+1 where login=$1", [f.login]);
@@ -697,7 +708,7 @@ export async function parkBrief() {
       (
         await c.query<{ kind: string; name: string; title: string; note: string; expected: string }>(`
     select kind,n.name,body->>'title' title,body->>'note' note,body->>'expected' expected
-    from portal.entry e join core.org_node n on n.code=e.org where e.is_current
+    from portal.entry e join portal.members n on n.code=e.org where e.is_current
       and ((kind='项目' and state='已审核') or (kind='预警' and state<>'已关闭'))
     order by e.id desc limit 50`)
       ).rows,

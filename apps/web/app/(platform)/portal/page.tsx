@@ -820,6 +820,10 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         )}
         {tab === "profile" && (
           <>
+            {org.startsWith("DIR_")&&<p role="status">尚未关联核算对象，可先维护企业档案。园区核实核算边界前不汇入园区统计。</p>}
+            {s.org&&<Panel title="登录密码" subtitle="修改后需要使用新密码重新登录。"><Form org={org} op="password" label="修改并退出">
+              <Field name="currentPassword" label="原密码" type="password"/><Field name="password" label="新密码（至少 12 位）" type="password"/><Field name="confirmPassword" label="确认新密码" type="password"/>
+            </Form></Panel>}
             {panel(
               "基础与碳管理信息",
               <Form org={org} op="profile" label={park ? "确认档案" : "提交审核"}>

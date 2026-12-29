@@ -1,4 +1,5 @@
 "use server";
+import {logout} from "@/app/login/actions";
 import { identity } from "@/lib/access";
 import { BusinessError, loadConfig, portalWrite, triggerGovernance } from "@xinyang/db-agent";
 import { revalidatePath } from "next/cache";
@@ -7,7 +8,7 @@ export async function submit(_: string, data: FormData) {
   const fields = Object.fromEntries(
     Array.from(data.entries())
       .filter(([k]) => !k.startsWith("$"))
-      .map(([k, v]) => [k, k === "password" ? String(v) : String(v).trim()]),
+      .map(([k, v]) => [k, k.toLowerCase().endsWith("password") ? String(v) : String(v).trim()]),
   );
   const file = data.get("workbook");
   if (fields.op === "upload" && (!(file instanceof File) || file.size > 512000)) return "请选择小于 500 KB 的月度模板";
@@ -18,7 +19,8 @@ export async function submit(_: string, data: FormData) {
     console.error("业务提交失败", (e as { code?: string }).code);
     return "提交未完成，请检查数据和数据库连接";
   }
-  if (fields.op === "approve") triggerGovernance(loadConfig({ requireModelKey: false }), "import");
+  if(fields.op==="password"&&actor.org)await logout();
+  if (fields.op === "approve" && process.env.PORTAL_TRIAL!=="1") triggerGovernance(loadConfig({ requireModelKey: false }), "import");
   revalidatePath("/portal");
   return "已保存";
 }

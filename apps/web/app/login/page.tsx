@@ -31,7 +31,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <section className="login-panel">
         <div className="login-card">
           <span className="eyebrow">能碳管理工作台</span>
-          <h2>欢迎登录</h2>
+          <h2>{process.env.PORTAL_TRIAL==="1"?"演练库登录":"欢迎登录"}</h2>
           <p className="login-lead">选择管理身份，使用对应的平台账号登录。</p>
           <LoginForm next={next} configured={authConfigured()} />
         </div>
