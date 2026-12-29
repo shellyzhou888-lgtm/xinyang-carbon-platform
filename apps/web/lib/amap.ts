@@ -14,15 +14,15 @@ export function loadAmap(): Promise<AmapApi> {
     const config = await response.json();
     if (!response.ok) throw new Error(config.error || "地图配置读取失败");
     browser._AMapSecurityConfig = { serviceHost: config.serviceHost };
-    return new Promise<AmapApi>((resolve, reject) => {
+    const insert = (src: string) => new Promise<AmapApi>((resolve, reject) => {
       const script = document.createElement("script");
-      const timer = window.setTimeout(() => fail("地图加载超时，请检查网络后重试"), 20_000);
+      const timer = window.setTimeout(() => fail("地图加载超时，请检查网络后重试"), 10_000);
       const fail = (message: string) => {
         clearTimeout(timer);
         script.remove();
         reject(new Error(message));
       };
-      script.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(config.key)}&plugin=AMap.Scale,AMap.ToolBar`;
+      script.src = src;
       script.async = true;
       script.onload = () => {
         clearTimeout(timer);
@@ -32,6 +32,12 @@ export function loadAmap(): Promise<AmapApi> {
       script.onerror = () => fail("高德地图加载失败，请检查网络后重试");
       document.head.appendChild(script);
     });
+    try {
+      return await insert("/api/map/sdk");
+    } catch {
+      if (browser.AMap) return browser.AMap;
+      return insert(`https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(config.key)}&plugin=AMap.Scale,AMap.ToolBar`);
+    }
   })().catch((error) => { loading = null; throw error; });
   return loading;
 }

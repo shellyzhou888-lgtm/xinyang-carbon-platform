@@ -17,7 +17,10 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   const referer = request.headers.get("referer");
   if (referer) {
     try {
-      if (new URL(referer).origin !== incoming.origin) return Response.json({ error: "不允许跨站访问地图代理" }, { status: 403 });
+      const proto = request.headers.get("x-forwarded-proto");
+      const protocol = proto === "https" || proto === "http" ? proto + ":" : incoming.protocol;
+      const host = request.headers.get("host") || incoming.host;
+      if (new URL(referer).origin !== new URL(`${protocol}//${host}`).origin) return Response.json({ error: "不允许跨站访问地图代理" }, { status: 403 });
     } catch {
       return Response.json({ error: "无效的请求来源" }, { status: 400 });
     }
