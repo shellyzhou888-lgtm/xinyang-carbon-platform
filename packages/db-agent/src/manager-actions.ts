@@ -1,3 +1,4 @@
+import { planTool, type WorkspacePlan } from "./workspace-plan.js";
 import { StringEnum, Type } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { getChartData, type ChartData } from "./charts.js";
@@ -14,7 +15,7 @@ const pages = {
 } as const;
 const metrics = ["月度综合能耗", "月度碳排放", "能源结构", "企业能耗排名"] as const;
 type Metric = typeof metrics[number];
-export type ManagerAction =
+export type ManagerAction = WorkspacePlan
   | { kind: "focus"; target: string }
   | { kind: "navigate"; title: string; href: string }
   | { kind: "chart"; title: string; unit: string; style: "bar" | "line"; rows: { name: string; value: number | null }[] }
@@ -29,15 +30,17 @@ export function destination(title: string, year: number): ManagerAction {
   return { kind: "navigate", title: year + " 年 · " + title, href: path + "?year=" + year + (tab ? "&tab=" + tab : "") };
 }
 
-export function chartAction(metric: Metric, data: ChartData): ManagerAction {
+export function chartAction(metric: Metric, data: ChartData, filter:{fromMonth?:number;toMonth?:number;top?:number}={}): Extract<ManagerAction,{kind:"chart"}> {
+  const {fromMonth=1,toMonth=12,top=10}=filter;
+  if (fromMonth>toMonth) throw new Error("起始月份不能晚于结束月份");
   const carbon = metric === "月度碳排放";
   const rows = metric === "能源结构" ? data.structure.map(r => ({ name:r.name, value:r.tce }))
-    : metric === "企业能耗排名" ? data.ranking.slice(0, 10).map(r => ({ name:r.name, value:r.tce }))
-    : data.monthly.filter(r => r.month.startsWith(data.year + "-")).map(r => ({
+    : metric === "企业能耗排名" ? data.ranking.slice(0, top).map(r => ({ name:r.name, value:r.tce }))
+    : data.monthly.filter(r => r.month.startsWith(data.year + "-") && Number(r.month.slice(5))>=fromMonth && Number(r.month.slice(5))<=toMonth).map(r => ({
         name: Number(r.month.slice(5)) + "月", value: carbon ? r.co2_t : r.tce,
       }));
   if (!rows.some(r => r.value != null)) throw new Error("所选年份暂无该指标数据，不可按零处理");
-  return { kind:"chart", title:data.year + " 年 · " + metric, unit:carbon ? "tCO₂" : "tce",
+  return { kind:"chart", title:data.year + " 年 · " + metric + (metric.startsWith("月度") && (fromMonth>1||toMonth<12) ? "（"+fromMonth+"–"+toMonth+"月）" : ""), unit:carbon ? "tCO₂" : "tce",
     style:metric.startsWith("月度") ? "line" : "bar", rows };
 }
 
@@ -47,7 +50,7 @@ function result(action: ManagerAction, evidence?: unknown) {
 
 const year = Type.Integer({minimum:2021, maximum:Math.max(2025, new Date().getFullYear())});
 const navigate = Type.Object({ page:StringEnum(Object.keys(pages)), year });
-const plot = Type.Object({ metric:StringEnum([...metrics]), year });
+const plot = Type.Object({ metric:StringEnum([...metrics]), year, fromMonth:Type.Optional(Type.Integer({minimum:1,maximum:12})), toMonth:Type.Optional(Type.Integer({minimum:1,maximum:12})), top:Type.Optional(Type.Integer({minimum:1,maximum:10})) });
 const diagnose = Type.Object({ year:Type.Integer({minimum:2023, maximum:Math.max(2025, new Date().getFullYear())}) });
 
 const openPage: AgentTool<typeof navigate> = {
@@ -57,8 +60,8 @@ const openPage: AgentTool<typeof navigate> = {
 };
 const chart: AgentTool<typeof plot> = {
   name:"plot_metric", label:"生成园区图表", parameters:plot,
-  description:"生成指定年度的园区真实数据图表。企业能耗排名展示前十。多指标或多年份分别调用。",
-  async execute(_, args) { return result(chartAction(args.metric, await getChartData(args.year))); },
+  description:"生成指定年度的园区真实数据图表。月度指标可指定fromMonth和toMonth，企业能耗排名可指定top前1至10。多指标或多年份分别调用。",
+  async execute(_, args) { return result(chartAction(args.metric, await getChartData(args.year),args)); },
 };
 const diagnosis: AgentTool<typeof diagnose> = {
   name:"run_diagnosis", label:"执行能碳诊断", parameters:diagnose,
@@ -88,7 +91,7 @@ const focus: AgentTool<typeof focusSchema> = {
   description:"用户明确要求定位或标出图表、指标、内容标签时调用。传入标题关键词。可先打开指定页面再定位。只有浏览器能确认是否找到，不能声称已找到。",
   async execute(_, {target}) { return result({kind:"focus",target}, {status:"已请求浏览器定位",target}); },
 };
-export const managerActions = [openPage, chart, diagnosis, focus];
+export const managerActions = [openPage, chart, diagnosis, focus, planTool];
 
 // Only exact navigation commands bypass the model. Leave questions and compound requests to Pi.
 export function requestedNavigation(message: string, context: {page?:string; tab?:string; year?:number} = {}) {
@@ -113,4 +116,22 @@ export function guidedNavigation(message:string, context:Parameters<typeof reque
   if (!pair || !pair[2].trim() || /然后|并|再|解释/.test(pair[2])) return;
   const navigation = requestedNavigation(pair[1], context);
   if (navigation?.kind === "navigate") return { navigation, target:pair[2] };
+}
+
+// Common filter requests can use the same read-only chart query without a planning round trip.
+export function requestedChart(message:string,currentYear:number) {
+  const text=message.replace(/\s/g,"").replace(/^(?:小云[，,]?)?(?:请)?(?:帮我)?/,"").replace(/[。！]$/,"");
+  const match=text.match(/^(?:画出|绘制|展示|查看|只看|显示)(?:(20\d{2})年的?)?(?:园区)?(?:(上半年|下半年)|(\d{1,2})月?(?:到|至|[-–])(\d{1,2})月)?的?(?:月度)?(综合能耗|能耗|碳排放|企业能耗排名|能源结构)(?:前(\d{1,2})名?)?(?:趋势图?|折线图|柱状图|图表|图)?$/);
+  if (!match) return;
+  const [,explicit,half,start,end,label,limit]=match;
+  const year=Number(explicit||currentYear);
+  if (!Number.isInteger(year)||year<2021||year>Math.max(2025,new Date().getFullYear())) throw new Error("此页不支持该年份");
+  const fromMonth=start?Number(start):half==="下半年"?7:1;
+  const toMonth=end?Number(end):half==="上半年"?6:12;
+  const top=limit?Number(limit):10;
+  if (fromMonth<1 || toMonth>12 || fromMonth>toMonth || top<1 || top>10) throw new Error("月份无效或排名超出前十");
+  const metric:Metric=label==="企业能耗排名" || label==="能源结构"?label:label==="碳排放"?"月度碳排放":"月度综合能耗";
+  if ((start || half) && !metric.startsWith("月度") || limit && metric!=="企业能耗排名") return;
+  if (metric.startsWith("月度") && !half && !start && !/图|月度|趋势/.test(text)) return;
+  return {year,metric,fromMonth,toMonth,top};
 }

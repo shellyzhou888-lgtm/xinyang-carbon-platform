@@ -2,7 +2,11 @@
 
 自 v0.72.0 起，网站从 `apps/web` 运行 Next.js，使用支持带鉴权请求头的 WebSocket 的 Node.js（本次测试为 26.13.1）。在网站服务端配置 `DASHSCOPE_API_KEY`，按需填写 `DASHSCOPE_WORKSPACE_ID` 或 `DASHSCOPE_REALTIME_URL`。未配置密钥时兼容该目录的本地 `.env.xiaoyun` 密钥及 QWEN_REALTIME_URL。默认模型为 `qwen-audio-3.1-realtime-plus`，音色为 `longanqian_v3.1`。可覆盖项见 `apps/web/.env.example`。不要将凭据提交、打包或暴露到浏览器。
 
-保留项目根目录的 DATABASE_URL、DEEPSEEK_API_KEY 和网站登录设置。执行 `npm run build` 和 `npm start`。开发使用 `npm run dev`。无需单独启动 8766。通过 HTTPS 或 localhost 访问，授予麦克风权限。将 /api/agent、/api/agent/voice 和 /api/health 转发给网站，关闭响应缓冲。录音会话和总管上下文驻留内存，多实例需要会话保持。登录后检查语音状态并用“打开能源管理”验证录音、跳转和播报。
+保留项目根目录的 DATABASE_URL、DEEPSEEK_API_KEY 和网站登录设置。执行 `npm run build` 和 `npm start`。开发使用 `npm run dev`。无需单独启动 8766。通过 HTTPS 或 localhost 访问，授予麦克风权限。将 /api/agent、/api/agent/voice、/api/agent/live、/park-mic.js 和 /api/health 转发给网站，关闭响应缓冲。录音会话和总管上下文驻留内存，多实例需要会话保持。登录后检查语音状态并用“打开能源管理”验证录音、跳转和播报。
+
+实时通话需要允许同源长响应、并发短请求和服务端到千问的 WSS 出站连接。不要缓存或缓冲 /api/agent/live。浏览器以 16 kHz 单声道 PCM 每 100 毫秒发送一帧，音频工作线程由 /park-mic.js 提供。网站进程维护每次通话的千问 WebSocket，按 24 kHz 播放返回音频。每进程最多 16 个实时会话，收到语音活动事件后清空本地待播音频。会话与登录凭据绑定，断开或连续 20 秒收不到输入帧时释放资源。多实例部署请保证同一登录会话的各个请求到达同一进程。
+
+在 apps/web 运行 `node tests/live-voice.mjs` 可离线检查插话、工具结果顺序和连接释放。千问接口配置参见[阿里云实时语音接入说明](https://help.aliyun.com/zh/model-studio/qwen-audio-realtime-user-guides)。
 
 ## 旧版独立服务存档
 

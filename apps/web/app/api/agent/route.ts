@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { conversation, logMessage } from "@/lib/server";
-import { guidedNavigation, requestedNavigation, managerPrompt, type ManagerContext } from "@xinyang/db-agent";
+import { charts, conversation, logMessage } from "@/lib/server";
+import { chartAction, requestedChart, quickPlan, destination, type ManagerAction, guidedNavigation, requestedNavigation, managerPrompt, type ManagerContext } from "@xinyang/db-agent";
 import { requestJson } from "@/lib/read-request";
 
 export const runtime = "nodejs";
@@ -23,10 +23,42 @@ export async function POST(req: Request) {
     async start(controller) {
       const emit = (text: string) => { if (!signal.aborted) controller.enqueue(encoder.encode(text)); };
       const send = (event: Record<string, unknown>) => emit(`data: ${JSON.stringify(event)}\n\n`);
+      let reportRequested=false;
+      function publish(action:ManagerAction) {
+        if (action.kind!=="plan") return send({type:"action",action});
+        const steps=action.steps.map(step=>{
+          if (step.operation==="生成报告" && (reportRequested || /不要|别生成|取消生成/.test(message) || !/(生成|导出|制作|出一份|写一份).{0,30}报告/.test(message)))
+            throw new Error("请明确要求生成减碳报告。");
+          if (step.operation==="生成报告") reportRequested=true;
+          if (step.operation!=="打开页面") return step;
+          const page=destination(step.value,step.year);
+          if (page.kind!=="navigate") throw new Error("未知页面");
+          return {...step,href:page.href};
+        });
+        send({type:"action",action:{kind:"plan",steps}});
+      }
       const heartbeat = setInterval(() => emit(": waiting\n\n"), 8000);
       let release: (() => void) | undefined;
       let cleanup: (() => void) | undefined;
       try {
+        const chart=requestedChart(message,body?.context?.year ?? 2025);
+        if (chart) {
+          send({type:"start",conversationId});
+          send({type:"tool_start",id:"filter",name:"筛选园区图表"});
+          const action=chartAction(chart.metric,await charts(chart.year),chart);
+          send({type:"tool_end",id:"filter",isError:false});
+          publish(action);
+          send({type:"text",delta:"已生成"+action.title+"。"});
+          send({type:"done"});
+          return;
+        }
+        const plan=quickPlan(message,body?.context?.year ?? 2025);
+        if (plan) {
+          send({type:"start",conversationId});
+          publish(plan);
+          send({type:"done"});
+          return;
+        }
         const guided = guidedNavigation(message, body?.context ?? {});
         const direct = guided?.navigation ?? requestedNavigation(message, body?.context ?? {});
         if (direct?.kind === "navigate") {
@@ -62,9 +94,9 @@ export async function POST(req: Request) {
             send({ type:"tool_start", id:event.toolCallId, name:label || event.toolName });
           } else if (event.type === "tool_execution_end") {
             send({ type:"tool_end", id:event.toolCallId, isError:event.isError });
-            if (!event.isError && ["open_workspace","plot_metric","run_diagnosis","focus_workspace"].includes(event.toolName)) {
+            if (!event.isError && ["open_workspace","plot_metric","run_diagnosis","focus_workspace","plan_workspace"].includes(event.toolName)) {
               const action = event.result?.details?.action;
-              if (action) send({ type:"action", action });
+              if (action) publish(action);
             }
           }
         });
@@ -78,7 +110,7 @@ export async function POST(req: Request) {
         send({ type:"done" });
       } catch (err) {
         const reason = err instanceof Error ? err.message : "";
-        send({ type:"error", message:/DEEPSEEK_API_KEY|当前对话|此页不支持/.test(reason) ? reason : "任务未完成，请检查数据库和模型连接后重试。" });
+        send({ type:"error", message:/DEEPSEEK_API_KEY|当前对话|此页不支持|请明确要求|月份无效|未知页面|所选年份暂无|一次只生成/.test(reason) ? reason : "任务未完成，请检查数据库和模型连接后重试。" });
       } finally {
         clearInterval(heartbeat);
         cleanup?.();

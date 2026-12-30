@@ -1,6 +1,8 @@
 "use client";
 
 import { guideCommand, highlight, waitForWorkspace, workspaceItems } from "@/lib/workspace-guide";
+import { executeStep } from "@/lib/workspace-operations";
+import { useLiveVoice } from "./useLiveVoice";
 import { useVoice } from "./VoiceAssistant";
 import MetricChart from "./MetricChart";
 import Link from "next/link";
@@ -10,7 +12,8 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import Markdown from "./Markdown";
 import { useHealth } from "./HealthContext";
 
-type Msg = { role: "user" | "assistant"; text: string; tools: { id:string; name:string; state:string }[]; actions: ManagerAction[]; error?: string };
+type Report = {kind:"report";html:string;year:number};
+type Msg = { role: "user" | "assistant"; text: string; tools: { id:string; name:string; state:string }[]; actions: (ManagerAction|Report)[]; error?: string };
 
 /** Turns configuration errors into an instruction instead of a raw stack message. */
 const friendly = (message: string) =>
@@ -18,9 +21,21 @@ const friendly = (message: string) =>
   : /HTTP 401/.test(message) ? "登录已过期，请刷新页面重新登录。"
   : message;
 
-const EXAMPLES = ["本页有哪些图表？", "打开排放分析，再标出年度排放额度使用率", "打开 2025 年碳流网络", "画出 2025 年月度能耗和碳排放趋势", "运行 2025 年能碳诊断，列出优先策略并打开定位溯源"];
+const EXAMPLES = ["本页有哪些图表？", "打开排放分析，再标出年度排放额度使用率", "打开绿色家居片区，再定位万华生态", "企业名录搜索光电", "生成 2025 年减碳策略报告", "画出 2025 年月度能耗和碳排放趋势", "运行 2025 年能碳诊断，列出优先策略并打开定位溯源"];
 
-function Result({ action }: { action: ManagerAction }) {
+function ReportLink({report}:{report:Report}) {
+  const [url,setUrl]=useState("");
+  useEffect(()=>{
+    const href=URL.createObjectURL(new Blob([report.html],{type:"text/html;charset=utf-8"}));
+    setUrl(href);
+    return ()=>URL.revokeObjectURL(href);
+  },[report]);
+  return url ? <section className="manager-result"><a href={url} target="_blank" rel="noopener noreferrer">{report.year} 年减碳策略报告 · 打开打印或另存 PDF ↗</a></section> : null;
+}
+
+function Result({ action }: { action: ManagerAction|Report }) {
+  if (action.kind === "report") return <ReportLink report={action} />;
+  if (action.kind === "plan") return null;
   if (action.kind === "focus") return null;
   if (action.kind === "chart") return <section className="manager-result">
     <b>{action.title}</b>
@@ -43,6 +58,7 @@ export default function ChatPanel({ year }: { year:number }) {
   const router = useRouter();
   const task = useRef<AbortController | null>(null);
   const voice = useVoice(send);
+  const live = useLiveVoice({run:text=>send(text,undefined,true),interrupt});
   useEffect(() => () => task.current?.abort(), []);
   const page = usePathname();
   const params = useSearchParams();
@@ -65,22 +81,23 @@ export default function ChatPanel({ year }: { year:number }) {
     previous.abort();
     task.current = null;
     setBusy(false);
-    update(m => ({...m, error:"已停止", tools:m.tools.map(t => t.state === "执行中" ? {...t,state:"中止"} : t)}));
+    update(m => ({...m, error:"已停止", tools:m.tools.map(t => (t.state === "执行中" || t.state === "待执行") ? {...t,state:"中止"} : t)}));
   }
 
   const update = (fn: (m: Msg) => Msg) =>
     setMessages((all) => [...all.slice(0, -1), fn(all[all.length - 1])]);
 
-  async function send(text: string, audio?: AudioContext) {
+  async function send(text: string, audio?: AudioContext, fromLive=false):Promise<string|undefined> {
     const message = text.trim();
     if (!message) return;
+    if (live.active && !fromLive) live.cancel();
     interrupt();
     if (!audio) voice.stopSound();
     voice.setStatus("");
     const request = new AbortController();
     task.current = request;
     let answer = "", complete = false;
-    setInput("");
+    if (!fromLive) setInput("");
     setBusy(true);
     setMessages((all) => [...all, { role: "user", text: message, tools: [], actions: [] }, { role: "assistant", text: "", tools: [], actions: [] }]);
     try {
@@ -92,9 +109,9 @@ export default function ChatPanel({ year }: { year:number }) {
           : "本页暂未找到可定位的图表或指标。";
         update(m => ({...m,text:answer}));
         if (audio) void voice.speak(answer,audio);
-        return;
+        return answer;
       }
-      let pendingHref = "";
+      let planIndex=0;
       const res = await fetch("/api/agent", {
         method: "POST", signal:request.signal,
         headers: { "Content-Type": "application/json" },
@@ -126,16 +143,36 @@ export default function ChatPanel({ year }: { year:number }) {
             update(m => ({ ...m, tools:m.tools.map(t => t.id === ev.id ? { ...t, state:ev.isError ? "失败" : "完成" } : t) }));
           } else if (ev.type === "action") {
             const action: ManagerAction = ev.action;
-            if (action.kind === "focus") {
-              if (pendingHref) await waitForWorkspace(pendingHref,request.signal);
+            if (action.kind === "plan") {
+              const steps=action.steps.map((step,i)=>({id:"step-"+(++planIndex),name:(i+1)+". "+step.operation+" · "+step.value,state:"待执行"}));
+              update(m=>({...m,tools:[...m.tools,...steps]}));
+              for (const [i,step] of action.steps.entries()) {
+                request.signal.throwIfAborted();
+                const state=(value:string)=>update(m=>({...m,tools:m.tools.map(t=>t.id===steps[i].id?{...t,state:value}:t)}));
+                state("执行中");
+                try {
+                  const feedback=await executeStep(step,{
+                    signal:request.signal,push:href=>router.push(href),
+                    report:(html,year)=>update(m=>({...m,actions:[...m.actions,{kind:"report",html,year}]})),
+                  });
+                  request.signal.throwIfAborted();
+                  state("完成");
+                  answer+=feedback;
+                  update(m=>({...m,text:m.text+feedback}));
+                } catch (err) {
+                  if (!request.signal.aborted) state("失败");
+                  throw err;
+                }
+              }
+            } else if (action.kind === "focus") {
               const feedback = highlight(action.target);
               answer += feedback;
               update(m => ({...m,text:m.text + feedback}));
             } else {
               update(m => ({ ...m, actions:[...m.actions, action] }));
               if (action.kind === "navigate") {
-                pendingHref = action.href;
                 router.push(action.href);
+                await waitForWorkspace(action.href,request.signal);
               }
             }
           } else if (ev.type === "done") complete = true;
@@ -145,11 +182,15 @@ export default function ChatPanel({ year }: { year:number }) {
       if (!complete) throw new Error("连接中断，请重试。");
       if (audio && answer) void voice.speak(answer.replace(/[*#`|]/g,""), audio);
       else if (audio) voice.stopSound();
+      return answer;
     } catch (err) {
       if (task.current !== request) return;
+      const failure=request.signal.aborted ? "已停止" : friendly(err instanceof Error ? err.message : String(err));
+      request.abort();
       voice.stopSound();
-      update(m => ({ ...m, tools:m.tools.map(t => t.state === "执行中" ? {...t,state:"中止"} : t),
-        error:request.signal.aborted ? "已停止" : friendly(err instanceof Error ? err.message : String(err)) }));
+      update(m => ({ ...m, tools:m.tools.map(t => (t.state === "执行中" || t.state === "待执行") ? {...t,state:"中止"} : t),
+        error:failure }));
+      return answer+"任务中止。"+failure;
     } finally {
       if (task.current === request) { task.current = null; setBusy(false); }
     }
@@ -167,7 +208,7 @@ export default function ChatPanel({ year }: { year:number }) {
           </div>
         ) : (
           <div className="chat-empty">
-            <p>告诉我你想做什么。可以直接打开页面、生成图表，或运行诊断并查看策略。</p>
+            <p>点击「实时通话」后可以连续说话，回答中也能插话。可以让我操作地图、筛选图表或生成报告。</p>
             <div className="chat-examples">{EXAMPLES.map((q) => <button type="button" key={q} disabled={recording} onClick={() => send(q)}>{q}</button>)}</div>
           </div>
         ))}
@@ -181,6 +222,11 @@ export default function ChatPanel({ year }: { year:number }) {
         ))}
       </div>
       <form className="chat-form" onSubmit={(e) => { e.preventDefault(); send(input); }}>
+        {live.status && <div className="live-transcript" role="status">
+          <b>{live.active && "● 千问通话中 · "}{live.status}</b>
+          {live.heard && <span>你　{live.heard}</span>}
+          {live.caption && <span>小云　{live.caption}</span>}
+        </div>}
         {voice.status && <span role="status">{voice.status}</span>}
         <textarea disabled={recording} maxLength={3000}
           value={input}
@@ -189,13 +235,18 @@ export default function ChatPanel({ year }: { year:number }) {
           onKeyDown={(e) => { if (!e.nativeEvent.isComposing && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(input); } }}
         />
         <div className="chat-actions">
-          <button type="button" className="btn-ghost small" onClick={() => { voice.stopSound(); setMessages([]); conversationId.current = ""; }} disabled={busy || recording || !messages.length}>新对话</button>
+          <button type="button" className="btn-ghost small" onClick={() => { live.stop(); voice.stopSound(); setMessages([]); conversationId.current = ""; }} disabled={busy || recording || !messages.length}>新对话</button>
           {voice.speaking && <button type="button" className="btn-ghost small" onClick={voice.stopSound}>停播</button>}
-            <button type="button" className="btn-ghost small" disabled={voice.transcribing || voice.opening || !health.voice.ok}
+          <button type="button" className={live.active?"btn-ghost small live-on":"btn-primary small"} disabled={!live.active && (recording || !health.voice.ok)}
+            aria-pressed={live.active} title="持续收音，回答中可直接插话，收起面板会结束通话"
+            onClick={()=>{ if (live.active) live.stop(); else { interrupt(); voice.stopSound(); voice.setStatus(""); void live.start(); } }}>
+            {live.active?"结束通话":"实时通话"}
+          </button>
+          {!live.active && <button type="button" className="btn-ghost small" disabled={voice.transcribing || voice.opening || !health.voice.ok}
               title={health.voice.ok ? "点击说话，最长 12 秒" : "千问语音未配置或暂不可用"} onClick={() => { interrupt(); void voice.microphone(); }}>
-              {voice.listening ? "结束并发送" : voice.opening ? "连接中" : busy || voice.speaking ? "打断说话" : "语音"}
-            </button>
-          {busy && !input.trim() ? <button type="button" className="btn-primary small" onClick={interrupt}>停止</button> :
+              {voice.listening ? "结束并发送" : voice.opening ? "连接中" : busy || voice.speaking ? "打断说话" : "单次语音"}
+            </button>}
+          {busy && !input.trim() ? <button type="button" className="btn-primary small" onClick={()=>{live.cancel();interrupt();}}>停止</button> :
             <button type="submit" className="btn-primary small" disabled={recording || !input.trim()}>{busy ? "改口" : "发送"}</button>}
         </div>
       </form>

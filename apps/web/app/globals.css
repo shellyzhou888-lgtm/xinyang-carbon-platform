@@ -2270,3 +2270,20 @@ tbody tr:nth-child(even) td { background: var(--surface-2); }
 .assistant-drawer[data-guide=compact] .chat-log,
 .assistant-drawer[data-guide=compact] .assistant-bar { display:none; }
 .assistant-drawer[data-guide=compact] textarea { height:45px; padding:8px; }
+
+.chat-actions { flex-wrap:wrap; gap:6px; }
+.chat-actions .small { padding-inline:10px; }
+.chat-actions .live-on { color:var(--danger-text); background:rgb(var(--danger-rgb) / .12); }
+.live-transcript { display:grid; gap:4px; border-inline-start:3px solid var(--accent); padding:6px 10px; background:var(--surface-2); font-size:13px; line-height:1.45; max-height:140px; overflow:auto; }
+.live-transcript span { color:var(--text-2); overflow-wrap:anywhere; }
+.assistant-drawer[data-guide=compact]:has(.live-on) { max-height:170px; }
+.assistant-drawer[data-guide=compact] .live-transcript span { display:none; }
+/* Leave the enterprise details visible while talking to the manager. */
+@media (min-width:1100px) {
+  .app[data-chat-open=true] .map-stage .map-drawer.detail { right:466px; }
+}
+@media (max-width:1099px) {
+  .app:has(.map-drawer.detail) .assistant-drawer:not([data-guide]) { top:auto; max-height:34dvh; }
+  .app:has(.map-drawer.detail) .assistant-drawer .chat-form { padding-block:6px; }
+  .app:has(.map-drawer.detail) .assistant-drawer textarea { height:42px; padding:8px; }
+}

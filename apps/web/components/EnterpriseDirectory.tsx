@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { operationEvent, type PageCommand } from "@/lib/workspace-operations";
+import { useEffect, useState } from "react";
 import directory from "@/data/enterprise-directory.json";
 import { enterpriseBrands } from "@/lib/enterprise-branding";
 import { IconSearch } from "./icons";
@@ -14,6 +15,18 @@ import { Stat } from "./MotionParts";
 
 export default function EnterpriseDirectory({ year }: { year: number }) {
   const [query, setQuery] = useState(""), [area, setArea] = useState("全部"), [type, setType] = useState("全部"), [featured, setFeatured] = useState(false);
+  useEffect(()=>{
+    const apply=(event:Event)=>{
+      const {step,reply}=(event as CustomEvent<PageCommand>).detail;
+      if (step.operation!=="搜索名录") return;
+      const keyword=step.value.trim();
+      const count=directory.items.filter(r=>(r.name+r.business).includes(keyword)).length;
+      setArea("全部"); setType("全部"); setFeatured(false); setQuery(keyword);
+      reply?.("企业名录中匹配“"+keyword+"”的记录有 "+count+" 条。");
+    };
+    window.addEventListener(operationEvent,apply);
+    return ()=>window.removeEventListener(operationEvent,apply);
+  },[]);
   const sources = new Map(directory.sources.map((source) => [source.id, source]));
   const rows = directory.items.filter((row) => (area === "全部" || row.area.includes(area)) && (type === "全部" || row.type === type) && (!featured || row.featured) && (`${row.name}${row.business}`.includes(query.trim())));
   const count = (kind: string) => directory.items.filter((row) => row.type === kind).length;

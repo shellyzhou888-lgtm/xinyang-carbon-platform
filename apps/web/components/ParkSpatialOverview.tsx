@@ -1,5 +1,6 @@
 "use client";
 
+import { operationEvent, type PageCommand } from "@/lib/workspace-operations";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ChartData } from "@xinyang/db-agent";
@@ -240,6 +241,34 @@ export default function ParkSpatialOverview({ year, ranking = EMPTY_RANKING, met
   // Camera buttons; the same moves are available with right-drag or Ctrl-drag on the map.
   function turn(degrees: number) { const map = handle.current?.map; if (map) map.setRotation((map.getRotation() + degrees + 360) % 360, false, 300); }
   function tilt(degrees: number) { const map = handle.current?.map; if (map) map.setPitch(Math.max(0, Math.min(75, map.getPitch() + degrees)), false, 300); }
+
+  useEffect(() => {
+    const apply = (event:Event) => {
+      const {step,code,reply}=(event as CustomEvent<PageCommand>).detail;
+      if (step.operation!=="地图" && step.operation!=="定位企业") return;
+      if (error) return reply?.("地图加载失败，请重试地图。",true);
+      const map=handle.current?.map;
+      if (!ready || !map) return;
+      if (code) {
+        const feature=enterprises.find(f=>f.properties.code===code);
+        if (!feature) return reply?.("没有找到企业点位。",true);
+        pick.current(code);
+        return reply?.("已定位 "+feature.properties.name+"。");
+      }
+      const action=step.value;
+      const area=ZONES.find(z=>z.short===action || z.label===action);
+      if (area) openZone(area.key);
+      else if (action==="卫星图" || action==="矢量图") setSatellite(action==="卫星图");
+      else if (action==="三维" || action==="俯视") setPitched(action==="三维");
+      else if (action==="显示标识" || action==="隐藏标识") setLabels(action==="显示标识");
+      else if (action==="左转" || action==="右转") turn(action==="左转"?-20:20);
+      else if (action==="放大" || action==="缩小") map.setZoom(map.getZoom()+(action==="放大"?1:-1),true);
+      else return reply?.("不支持该地图动作。",true);
+      reply?.("地图已执行“"+action+"”。");
+    };
+    window.addEventListener(operationEvent,apply);
+    return ()=>window.removeEventListener(operationEvent,apply);
+  },[ready,error,handle]);
 
   async function toggleFullscreen() {
     try {

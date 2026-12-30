@@ -18,4 +18,5 @@ export { getCarbonMarketSnapshot, type CarbonMarketSnapshot } from "./carbon-mar
 export { getEnterpriseEnergyMix, getEnterpriseMonthly, type EnterpriseEnergyMix, type EnterpriseMonthly } from "./spatial.js";
 export { importWorkbook, IMPORT_TEMPLATES, templatePath, type ImportRequest, type ImportTemplateCode } from "./importer.js";
 export * from "./portal.js";
-export { guidedNavigation, requestedNavigation, type ManagerAction } from "./manager-actions.js";
+export { chartAction, requestedChart, destination, guidedNavigation, requestedNavigation, type ManagerAction } from "./manager-actions.js";
+export { quickPlan, type WorkspaceStep, type WorkspacePlan } from "./workspace-plan.js";
