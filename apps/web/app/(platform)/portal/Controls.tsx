@@ -811,6 +811,12 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
 
   return (
     <div className="op-smart-import">
+      <div className="op-actions">
+        <a href={`/api/portal/smart-import?format=xlsx&mode=blank&year=${year}`}>下载 Excel 模板 (.xlsx)</a>
+        <a href={`/api/portal/smart-import?format=docx&mode=blank&year=${year}`}>下载 Word 模板 (.docx)</a>
+        <a href={`/api/portal/smart-import?format=xlsx&mode=demo&year=${year}`}>下载全流程模拟档案 (.xlsx)</a>
+        <a href={`/api/portal/smart-import?format=docx&mode=demo&year=${year}`}>下载全流程模拟档案 (.docx)</a>
+      </div>
       <form className="op-fields" onSubmit={handleParse}>
         <label>
           上传 Excel（.xlsx / .csv）或 Word（.docx）文档

@@ -1,4 +1,4 @@
-import { inflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
 
 export type SmartImportOp = "meter" | "reading" | "source" | "process" | "gas" | "project" | "profile";
@@ -506,4 +506,291 @@ export async function parseEnterpriseDocument(
     : "未识别到可导入的结构化表格。请确认文档包含表头行（如：表号、能源品种、月份、用量、排放源、项目名称等）。";
 
   return { fileName, fileType, items, warnings, summary };
+}
+
+type TemplateSheet = {
+  name: string;
+  headers: string[];
+  rows: string[][];
+};
+
+function buildTemplateSheets(mode: "blank" | "demo", year: number): TemplateSheet[] {
+  const month = `${year}-12`;
+  const isDemo = mode === "demo";
+  return [
+    {
+      name: "企业档案",
+      headers: ["统一社会信用代码", "企业地址", "主要产品", "负责人及联系方式", "碳管理制度与目标"],
+      rows: isDemo
+        ? [
+            [
+              "91411500MA9SIM0001",
+              "【模拟档案】信阳经开区绿色家居产业园标准厂房 1 号",
+              "【模拟档案】绿色板材与定制家居组件",
+              "【模拟档案】张明 / 13800000000",
+              "【模拟档案】建立企业能碳管理台账制度，年度单位产值碳排放同比下降 3% 以上",
+            ],
+          ]
+        : [],
+    },
+    {
+      name: "表计档案",
+      headers: ["表号", "表计名称", "能源品种", "安装位置", "倍率", "蒸汽折热GJ/t", "供热凭证", "上级总表"],
+      rows: isDemo
+        ? [
+            ["SIM-ELEC-01", "【模拟档案】厂区总电表", "电力", "厂区总配电室", "1", "", "", ""],
+            ["SIM-ELEC-02", "【模拟档案】1号车间分电表", "电力", "1号生产车间", "1", "", "", "SIM-ELEC-01"],
+            ["SIM-GAS-01", "【模拟档案】厂区天然气总表", "天然气", "燃气调压站", "1", "", "", ""],
+            [
+              "SIM-HEAT-01",
+              "【模拟档案】锅炉房蒸汽总表",
+              "热力",
+              "锅炉房 / 热力站",
+              "1",
+              "2.75",
+              "【模拟档案】园区集中供热站月度结算单",
+              "",
+            ],
+          ]
+        : [],
+    },
+    {
+      name: "排放源与边界",
+      headers: ["能源品种", "排放源清单", "核算边界与覆盖设施"],
+      rows: isDemo
+        ? [
+            ["电力", "【模拟档案】外购电力间接排放（生产与公辅用电）", "范围二 · 法人边界内厂区总配电室及全部用电设备"],
+            ["天然气", "【模拟档案】天然气固定燃烧排放（锅炉/烘干炉）", "范围一 · 锅炉房、烘干线及厂区燃气调压站覆盖设施"],
+            ["热力", "【模拟档案】外购蒸汽/热力间接排放（工艺用汽）", "范围二 · 厂区热力站、蒸汽管网及全部用热车间"],
+          ]
+        : [],
+    },
+    {
+      name: "能源月度读数",
+      headers: ["表号", "表计名称", "月份", "本期用量", "修正原因"],
+      rows: isDemo
+        ? [
+            ["SIM-ELEC-01", "【模拟档案】厂区总电表", month, "12500", "【模拟档案】月度抄表测试数据"],
+            ["SIM-ELEC-02", "【模拟档案】1号车间分电表", month, "8200", "【模拟档案】分表对账测试数据"],
+            ["SIM-GAS-01", "【模拟档案】厂区天然气总表", month, "1800", "【模拟档案】月度用气测试数据"],
+            ["SIM-HEAT-01", "【模拟档案】锅炉房蒸汽总表", month, "45", "【模拟档案】蒸汽吨数（自动按 2.75 GJ/t 折热）"],
+          ]
+        : [],
+    },
+    {
+      name: "工艺直接排放",
+      headers: ["月份", "工艺排放源编号及名称", "核算边界", "活动量", "单位", "因子tCO2/单位", "因子出处及版本"],
+      rows: isDemo
+        ? [
+            [
+              month,
+              "【模拟档案】P-02 工业焊接与切割保护气消耗（CO₂）",
+              "范围一 · 焊接及机加工车间工艺边界",
+              "0.8",
+              "t",
+              "1",
+              "GB/T 32150-2015 工业企业温室气体排放核算和报告通则",
+            ],
+          ]
+        : [],
+    },
+    {
+      name: "非CO2温室气体",
+      headers: ["月份", "排放源编号及名称", "核算边界", "气体名称", "排放质量kg", "GWP", "依据版本"],
+      rows: isDemo
+        ? [
+            [
+              month,
+              "【模拟档案】G-01 制冷与空调系统制冷剂补充/逸散",
+              "范围一 · 厂区制冷空调及冷库系统",
+              "HFC-134a",
+              "1.5",
+              "1530",
+              "IPCC AR6 (2021) GWP100",
+            ],
+          ]
+        : [],
+    },
+    {
+      name: "减排项目",
+      headers: ["项目名称", "进度与依据", "预计减排tCO2", "实际减排tCO2"],
+      rows: isDemo
+        ? [
+            [
+              "【模拟档案】屋顶分布式光伏发电项目（1.2 MW）",
+              "【模拟档案】已投运试运行，按并网发电量及电网排放因子测算",
+              "680",
+              "320",
+            ],
+            [
+              "【模拟档案】空压机系统余热回收与节能改造",
+              "【模拟档案】施工建设中，预计减排量按可行性研究报告测算",
+              "145",
+              "",
+            ],
+          ]
+        : [],
+    },
+  ];
+}
+
+export async function smartImportExcelTemplate(mode: "blank" | "demo", year: number): Promise<Buffer> {
+  const book = new ExcelJS.Workbook();
+  const sheets = buildTemplateSheets(mode, year);
+  for (const s of sheets) {
+    const page = book.addWorksheet(s.name);
+    page.addRow(s.headers);
+    for (const r of s.rows) page.addRow(r);
+    if (!s.rows.length) page.addRow(s.headers.map(() => ""));
+    page.getRow(1).font = { bold: true };
+    page.columns.forEach((col, i) => {
+      const headerLen = s.headers[i]?.length ?? 12;
+      col.width = Math.max(18, Math.min(44, headerLen * 2 + 6));
+      col.numFmt = "@";
+    });
+    page.views = [{ state: "frozen", ySplit: 1 }];
+  }
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i];
+    for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Build a valid ZIP archive buffer from in-memory UTF-8 files without external dependencies. */
+function buildZip(entries: { name: string; content: string }[]): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, "utf8");
+    const raw = Buffer.from(entry.content, "utf8");
+    const comp = deflateRawSync(raw);
+    const crc = crc32(raw);
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(8, 8); // deflate
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(comp.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBuf.copy(local, 30);
+
+    localParts.push(local, comp);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(comp.length, 20);
+    central.writeUInt32LE(raw.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centralParts.push(central);
+
+    offset += local.length + comp.length;
+  }
+
+  const centralSize = centralParts.reduce((s, b) => s + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
+
+export function smartImportWordTemplate(mode: "blank" | "demo", year: number): Buffer {
+  const sheets = buildTemplateSheets(mode, year);
+  const title =
+    mode === "demo"
+      ? `信阳经开区企业能碳管理【模拟档案】全流程申报表（${year} 年）`
+      : `信阳经开区企业能碳管理智能导入模板（${year} 年）`;
+  const intro =
+    mode === "demo"
+      ? "说明：本文件为【模拟档案】，仅用于跑通企业端表计档案、排放源与边界、月度能源填报、工艺/非CO2排放、减排项目及企业档案全流程演示。上传至「智能导入 Excel / Word」即可自动识别匹配。"
+      : "说明：请直接在下方对应表格中填写企业数据（保留表头行），保存后上传至平台「智能导入 Excel / Word」即可自动解析匹配。无需填写的表格可留空。";
+
+  const makeParagraph = (text: string, bold = false, sizeHalfPt = 21) =>
+    `<w:p><w:r><w:rPr>${bold ? "<w:b/>" : ""}<w:sz w:val="${sizeHalfPt}"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+
+  const makeTable = (sheet: TemplateSheet) => {
+    const allRows = [sheet.headers, ...(sheet.rows.length ? sheet.rows : [sheet.headers.map(() => "")])];
+    const rowsXml = allRows
+      .map((row, rIdx) => {
+        const cells = row
+          .map(
+            (cell) =>
+              `<w:tc><w:tcPr><w:tcBorders><w:top w:val="single" w:sz="4" w:color="999999"/><w:left w:val="single" w:sz="4" w:color="999999"/><w:bottom w:val="single" w:sz="4" w:color="999999"/><w:right w:val="single" w:sz="4" w:color="999999"/></w:tcBorders></w:tcPr>${makeParagraph(cell, rIdx === 0, 18)}</w:tc>`,
+          )
+          .join("");
+        return `<w:tr>${cells}</w:tr>`;
+      })
+      .join("");
+    return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>${rowsXml}</w:tbl>`;
+  };
+
+  const bodyContent = [
+    makeParagraph(title, true, 28),
+    makeParagraph(intro, false, 19),
+    ...sheets.flatMap((s, idx) => [makeParagraph(`${idx + 1}. ${s.name}`, true, 22), makeTable(s), makeParagraph("")]),
+  ].join("");
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyContent}<w:sectPr/></w:body></w:document>`;
+
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  return buildZip([
+    { name: "[Content_Types].xml", content: contentTypes },
+    { name: "_rels/.rels", content: rels },
+    { name: "word/document.xml", content: documentXml },
+  ]);
 }

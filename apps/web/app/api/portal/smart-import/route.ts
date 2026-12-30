@@ -1,9 +1,45 @@
 import { revalidatePath } from "next/cache";
-import { BusinessError, loadConfig, parseEnterpriseDocument, portalData, portalWrite, triggerGovernance, type SmartImportOp } from "@xinyang/db-agent";
+import {
+  BusinessError,
+  loadConfig,
+  parseEnterpriseDocument,
+  portalData,
+  portalWrite,
+  smartImportExcelTemplate,
+  smartImportWordTemplate,
+  triggerGovernance,
+  type SmartImportOp,
+} from "@xinyang/db-agent";
 import { identity } from "@/lib/access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  await identity();
+  const p = new URL(request.url).searchParams;
+  const format = p.get("format") === "docx" ? "docx" : "xlsx";
+  const mode = p.get("mode") === "demo" ? "demo" : "blank";
+  const yearRaw = Number(p.get("year"));
+  const year = Number.isInteger(yearRaw) && yearRaw >= 2000 && yearRaw <= 2099 ? yearRaw : new Date().getFullYear();
+
+  const buffer =
+    format === "docx" ? smartImportWordTemplate(mode, year) : await smartImportExcelTemplate(mode, year);
+  const label = mode === "demo" ? `模拟档案-全流程能碳申报表-${year}.${format}` : `企业能碳智能导入模板-${year}.${format}`;
+  const ascii = mode === "demo" ? `demo-archive-${year}.${format}` : `smart-import-template-${year}.${format}`;
+  const contentType =
+    format === "docx"
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "Content-Type": contentType,
+      "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(label)}`,
+    },
+  });
+}
 
 const OP_ORDER: Record<SmartImportOp, number> = {
   profile: 1,
