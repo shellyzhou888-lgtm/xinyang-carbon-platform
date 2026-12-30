@@ -2252,9 +2252,11 @@ tbody tr:nth-child(even) td { background: var(--surface-2); }
 .park-updates p {margin:6px 0;color:var(--text-2);line-height:1.5}
 @media(max-width:1040px){.park-updates{bottom:auto;top:calc(var(--topbar) + 76px);max-width:90%}}
 
-.manager-mascot { position:fixed; right:20px; bottom:20px; z-index:32; width:82px; height:82px; border:none; background:center / contain no-repeat url('/mascots/carbon-cloud/animation.gif?v=0.44.1'); }
+.manager-mascot { position:fixed; right:20px; bottom:20px; z-index:45; width:86px; height:86px; padding:0; border:none; cursor:pointer; display:flex; align-items:flex-end; justify-content:center; background:center 0 / 74px 74px no-repeat url('/mascots/carbon-cloud/animation.gif?v=0.44.1'); transition:transform .2s ease; }
+.manager-mascot:hover { transform:translateY(-3px); }
+.manager-mascot span { padding:2px 9px; border-radius:999px; background:var(--accent); color:var(--accent-ink); font-size:11px; font-weight:700; line-height:1.4; box-shadow:0 4px 12px rgb(0 0 0 / .28); white-space:nowrap; }
 @media (prefers-reduced-motion: reduce) { .manager-mascot { background-image:url('/mascots/carbon-cloud/poster.png?v=0.44.1'); } }
-@media (max-width:900px) { .manager-mascot { bottom:76px; right:10px; width:60px; height:60px; } }
+@media (max-width:900px) { .manager-mascot { bottom:76px; right:10px; width:64px; height:68px; background-size:56px 56px; } }
 .msg.assistant:has(.manager-result) { width:100%; max-width:100%; }
 .manager-result { padding:10px 0; border-block-start:1px solid rgb(var(--ink) / .1); }
 .manager-result .chart { height:210px; width:100%; }

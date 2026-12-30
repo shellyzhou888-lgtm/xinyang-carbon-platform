@@ -283,6 +283,49 @@
   padding: 4px 8px;
   font-size: 12px;
 }
+.op-flow-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.op-flow-hint strong {
+  color: var(--accent);
+}
+.op-flow-hint a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.op-smart-import {
+  display: grid;
+  gap: 12px;
+}
+.op-smart-preview {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--surface-4);
+}
+.op-smart-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+}
+.op-smart-preview input[type="checkbox"] {
+  min-width: 18px;
+  min-height: 18px;
+  width: 18px;
+  height: 18px;
+}
 .op-fields textarea {
   background: var(--surface-3);
   border: 1px solid var(--surface-4);

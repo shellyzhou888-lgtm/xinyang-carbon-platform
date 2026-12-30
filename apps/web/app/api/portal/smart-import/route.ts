@@ -1,0 +1,80 @@
+import { revalidatePath } from "next/cache";
+import { BusinessError, loadConfig, parseEnterpriseDocument, portalData, portalWrite, triggerGovernance, type SmartImportOp } from "@xinyang/db-agent";
+import { identity } from "@/lib/access";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const OP_ORDER: Record<SmartImportOp, number> = {
+  profile: 1,
+  meter: 2,
+  source: 3,
+  reading: 4,
+  process: 5,
+  gas: 6,
+  project: 7,
+};
+
+export async function POST(request: Request) {
+  const actor = await identity();
+  const contentType = request.headers.get("content-type") || "";
+
+  if (contentType.includes("application/json")) {
+    const body = (await request.json().catch(() => null)) as {
+      org?: string;
+      items?: { id?: string; op: SmartImportOp; fields: Record<string, string> }[];
+    } | null;
+    if (!body?.items?.length) return Response.json({ error: "请先勾选要导入的记录" }, { status: 400 });
+    const org = actor.org || body.org || "";
+    if (!org) return Response.json({ error: "请先选择目标企业" }, { status: 400 });
+
+    const ordered = [...body.items].sort((a, b) => (OP_ORDER[a.op] ?? 9) - (OP_ORDER[b.op] ?? 9));
+    const results: { id?: string; op: string; ok: boolean; message: string }[] = [];
+    for (const item of ordered) {
+      try {
+        await portalWrite(actor, { ...item.fields, op: item.op, org });
+        results.push({ id: item.id, op: item.op, ok: true, message: "已导入" });
+      } catch (e) {
+        results.push({
+          id: item.id,
+          op: item.op,
+          ok: false,
+          message: e instanceof BusinessError ? e.message : "导入失败，请核对字段格式",
+        });
+      }
+    }
+    const succeeded = results.filter((r) => r.ok).length;
+    if (succeeded > 0) {
+      if (process.env.PORTAL_TRIAL !== "1") triggerGovernance(loadConfig({ requireModelKey: false }), "import");
+      revalidatePath("/portal");
+    }
+    return Response.json({ succeeded, failed: results.length - succeeded, results });
+  }
+
+  const form = await request.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) return Response.json({ error: "请选择 Excel (.xlsx) 或 Word (.docx) 文件" }, { status: 400 });
+  if (file.size > 5 * 1024 * 1024) return Response.json({ error: "文件大小不能超过 5 MB" }, { status: 400 });
+
+  const yearRaw = Number(form?.get("year"));
+  const year = Number.isInteger(yearRaw) && yearRaw >= 2000 && yearRaw <= 2099 ? yearRaw : new Date().getFullYear();
+  const org = actor.org || String(form?.get("org") || "");
+
+  try {
+    const data = await portalData(actor, year);
+    const meters = data.entries
+      .filter((e) => e.is_current && e.kind === "表计" && (!org || e.org === org))
+      .map((e) => ({ ref: e.ref, title: e.body.title || e.ref, carrier: e.body.carrier || "" }));
+    const preview = await parseEnterpriseDocument(file.name, Buffer.from(await file.arrayBuffer()), {
+      carriers: data.carriers,
+      meters,
+      defaultYear: year,
+    });
+    return Response.json(preview);
+  } catch (e) {
+    return Response.json(
+      { error: e instanceof Error ? e.message : "文档解析失败，请确认文件格式为 .xlsx / .docx / .csv" },
+      { status: 400 },
+    );
+  }
+}

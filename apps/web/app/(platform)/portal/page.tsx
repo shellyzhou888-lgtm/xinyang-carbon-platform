@@ -16,6 +16,7 @@ import {
   Print,
   ProcessFields,
   RulePartsField,
+  SmartImportPanel,
   SourceFields,
 } from "./Controls";
 import "./portal.css";
@@ -227,12 +228,12 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   const sections: Record<string, string[]> = {
     home: park ? ["brief", "report"] : ["home"],
     energy: park
-      ? ["meter", "review", "rule", "task", "report"]
-      : ["analysis", "input", "meter", "rule", "review", "flow", "report"],
-    carbon: ["emission", "calc", "source", "process", "factor", "project", "report"],
+      ? ["meter", "rule", "task", "review", "report"]
+      : ["analysis", "meter", "rule", "input", "review", "flow", "report"],
+    carbon: ["emission", "source", "process", "factor", "calc", "project", "report"],
     diagnosis: ["alert"],
     enterprises: ["profile", "report", "history"],
-    admin: park ? ["task", "review", "account", "report", "history"] : ["profile", "report", "history"],
+    admin: park ? ["account", "task", "review", "report", "history"] : ["profile", "report", "history"],
   };
   const section = Object.hasOwn(sections, p.section) ? p.section : park ? "admin" : "home";
   const options = sections[section],
@@ -754,6 +755,19 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         )}
         {tab === "meter" && (
           <>
+            <div className="op-flow-hint">
+              办理顺序：<strong>1. 表计档案</strong> → <Link href={link("rule", "energy")}>2. 分摊规则（可选）</Link> →{" "}
+              <Link href={link("input", "energy")}>3. 能源填报</Link> →{" "}
+              <Link href={link("review", "energy")}>4. 采集与修正</Link>
+            </div>
+            {panel(
+              "智能导入 Excel / Word（自动匹配上传）",
+              <SmartImportPanel
+                org={org}
+                year={year}
+                hint="支持直接上传企业现有 Excel (.xlsx / .csv) 或 Word (.docx) 表格，自动识别并批量导入表计档案、月度读数等内容。"
+              />,
+            )}
             {panel(
               "登记计量表具",
               <Form org={org} op="meter" label="登记">
@@ -859,6 +873,20 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         )}
         {tab === "input" && (
           <>
+            <div className="op-flow-hint">
+              办理顺序：<Link href={link("meter", "energy")}>1. 表计档案</Link> →{" "}
+              <Link href={link("rule", "energy")}>2. 分摊规则（可选）</Link> → <strong>3. 能源填报</strong> →{" "}
+              <Link href={link("review", "energy")}>4. 采集与修正</Link>
+              {!meters.length && (
+                <>
+                  {" "}· <Link href={link("meter", "energy")}>尚未登记表计，前往登记 →</Link>
+                </>
+              )}
+            </div>
+            {panel(
+              "智能导入 Excel / Word（自动匹配上传）",
+              <SmartImportPanel org={org} year={year} />,
+            )}
             {panel(
               "填报与修正",
               <Form org={org} op="reading" label="提交审核">
@@ -909,6 +937,20 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         )}
         {tab === "source" && (
           <>
+            <div className="op-flow-hint">
+              办理顺序：<strong>1. 排放源与边界</strong> →{" "}
+              <Link href={link("process", "carbon")}>2. 工艺与非 CO₂ 排放（如有）</Link> →{" "}
+              <Link href={link("factor", "carbon")}>3. 因子库</Link> →{" "}
+              <Link href={link("calc", "carbon")}>4. 核算任务</Link>
+            </div>
+            {panel(
+              "智能导入 Excel / Word（排放源 / 工艺 / 减排项目）",
+              <SmartImportPanel
+                org={org}
+                year={year}
+                hint="上传包含排放源清单、工艺排放、非 CO₂ 温室气体或减排项目的 Excel / Word 文档，自动解析匹配后一键入库。"
+              />,
+            )}
             {panel(
               "登记排放源",
               <Form org={org} op="source" label="保存">
@@ -941,6 +983,11 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         )}
         {tab === "calc" && (
           <>
+            <div className="op-flow-hint">
+              办理顺序：<Link href={link("source", "carbon")}>1. 排放源与边界</Link> →{" "}
+              <Link href={link("process", "carbon")}>2. 工艺与非 CO₂ 排放（如有）</Link> →{" "}
+              <Link href={link("factor", "carbon")}>3. 因子库</Link> → <strong>4. 核算任务</strong>
+            </div>
             {park &&
               panel(
                 "发起核算",

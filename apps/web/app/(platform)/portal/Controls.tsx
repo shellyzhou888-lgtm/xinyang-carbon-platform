@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useActionState, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { submit } from "./actions";
 import { useChart } from "@/components/EnergyCharts";
 import { C } from "@/lib/chart-theme";
@@ -698,6 +699,218 @@ export function Print() {
     <button type="button" onClick={() => window.print()}>
       打印 / 保存 PDF
     </button>
+  );
+}
+
+type ParsedItem = {
+  id: string;
+  op: string;
+  kindLabel: string;
+  sourceLocation: string;
+  summary: string;
+  fields: Record<string, string>;
+  ready: boolean;
+  warning?: string;
+};
+
+type ParseResponse = {
+  fileName: string;
+  fileType: string;
+  items: ParsedItem[];
+  warnings: string[];
+  summary: string;
+  error?: string;
+};
+
+type CommitResult = { id?: string; op: string; ok: boolean; message: string };
+
+export function SmartImportPanel({ org, year, hint }: { org: string; year: number; hint?: string }) {
+  const locked = useContext(Locked);
+  const router = useRouter();
+  const [file, setFile] = useState<File | null>(null);
+  const [parsing, setParsing] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<ParseResponse | null>(null);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const [results, setResults] = useState<Record<string, CommitResult>>({});
+  const [commitMsg, setCommitMsg] = useState("");
+
+  async function handleParse(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file || locked) return;
+    setParsing(true);
+    setError("");
+    setCommitMsg("");
+    setResults({});
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("org", org);
+      form.append("year", String(year));
+      const res = await fetch("/api/portal/smart-import", { method: "POST", body: form });
+      const data = (await res.json()) as ParseResponse;
+      if (!res.ok) {
+        setError(data.error || "解析失败，请检查文件格式");
+        setPreview(null);
+      } else {
+        setPreview(data);
+        const initial: Record<string, boolean> = {};
+        for (const item of data.items) initial[item.id] = item.ready;
+        setChecked(initial);
+      }
+    } catch {
+      setError("网络请求失败，请稍后重试");
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  async function handleCommit() {
+    if (!preview || locked) return;
+    const selected = preview.items.filter((i) => checked[i.id] && i.ready);
+    if (!selected.length) {
+      setError("请先勾选至少一条字段完整的记录");
+      return;
+    }
+    setCommitting(true);
+    setError("");
+    setCommitMsg("");
+    try {
+      const res = await fetch("/api/portal/smart-import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          org,
+          items: selected.map((i) => ({ id: i.id, op: i.op, fields: i.fields })),
+        }),
+      });
+      const data = (await res.json()) as {
+        succeeded?: number;
+        failed?: number;
+        results?: CommitResult[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || "导入失败");
+      } else {
+        const map: Record<string, CommitResult> = {};
+        for (const r of data.results || []) if (r.id) map[r.id] = r;
+        setResults(map);
+        setCommitMsg(`导入完成：成功 ${data.succeeded ?? 0} 条，失败 ${data.failed ?? 0} 条。`);
+        if ((data.succeeded ?? 0) > 0) router.refresh();
+      }
+    } catch {
+      setError("提交失败，请稍后重试");
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  const selectedCount = preview ? preview.items.filter((i) => checked[i.id] && i.ready).length : 0;
+
+  return (
+    <div className="op-smart-import">
+      <form className="op-fields" onSubmit={handleParse}>
+        <label>
+          上传 Excel（.xlsx / .csv）或 Word（.docx）文档
+          <input
+            type="file"
+            accept=".xlsx,.docx,.csv"
+            disabled={locked}
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              setPreview(null);
+              setError("");
+              setCommitMsg("");
+              setResults({});
+            }}
+          />
+        </label>
+        <button type="submit" disabled={!file || parsing || locked}>
+          {parsing ? "解析匹配中…" : "自动解析并匹配"}
+        </button>
+      </form>
+      <small>
+        {hint ||
+          "自动识别文档中的表计档案、月度能源读数、排放源与边界、工艺排放、非 CO₂ 温室气体、减排项目及企业档案，按依赖顺序（先表计/排放源，后读数/工艺）一键上传。"}
+      </small>
+      {error && (
+        <p className="fail" role="alert">
+          {error}
+        </p>
+      )}
+      {preview && (
+        <div className="op-smart-preview">
+          <div className="op-smart-bar">
+            <strong>
+              {preview.fileName} · {preview.summary}
+            </strong>
+            {preview.items.some((i) => i.ready) && (
+              <button type="button" disabled={committing || selectedCount === 0 || locked} onClick={handleCommit}>
+                {committing ? "正在写入…" : `确认导入已选（${selectedCount} 条）`}
+              </button>
+            )}
+          </div>
+          {commitMsg && (
+            <p className="ok" role="status">
+              {commitMsg}
+            </p>
+          )}
+          {preview.warnings.map((w, idx) => (
+            <p key={idx} className="fail">
+              {w}
+            </p>
+          ))}
+          {preview.items.length > 0 && (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>选</th>
+                    <th>识别类型</th>
+                    <th>来源位置</th>
+                    <th>匹配内容</th>
+                    <th>校验 / 导入状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.items.map((item) => {
+                    const res = results[item.id];
+                    return (
+                      <tr key={item.id}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            disabled={!item.ready || committing}
+                            checked={Boolean(checked[item.id])}
+                            onChange={(e) => setChecked((prev) => ({ ...prev, [item.id]: e.target.checked }))}
+                          />
+                        </td>
+                        <td>
+                          <span className="chip">{item.kindLabel}</span>
+                        </td>
+                        <td>{item.sourceLocation}</td>
+                        <td>{item.summary}</td>
+                        <td>
+                          {res ? (
+                            <span className={res.ok ? "ok" : "fail"}>{res.message}</span>
+                          ) : item.ready ? (
+                            <span className="ok">可导入</span>
+                          ) : (
+                            <span className="fail">{item.warning}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

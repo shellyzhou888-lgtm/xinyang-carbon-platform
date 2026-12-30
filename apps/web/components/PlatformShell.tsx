@@ -122,7 +122,17 @@ function Shell({ children, user,company }: Props) {
         <ChatPanel year={year} />
       </motion.section>
     </Activity>}
-    {!company && !chatOpen && <button className="manager-mascot" type="button" title="小云总管 · 语音或文字下达任务" aria-label="打开小云总管" onClick={() => setChatOpen(true)} />}
+    {!company && !chatOpen && (
+      <button
+        className="manager-mascot"
+        type="button"
+        title="小云总管 · 语音或文字下达任务"
+        aria-label="打开小云总管"
+        onClick={() => setChatOpen(true)}
+      >
+        <span>小云总管</span>
+      </button>
+    )}
   </div>;
 }
 
