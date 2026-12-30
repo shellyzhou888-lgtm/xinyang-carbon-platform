@@ -15,6 +15,7 @@ import {
   PasswordNotice,
   Print,
   ProcessFields,
+  ReadingUploadField,
   RulePartsField,
   SmartImportPanel,
   SourceFields,
@@ -916,10 +917,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               }
             >
               <Form org={org} op="upload" label="导入并提交">
-                <label>
-                  表计月报
-                  <input type="file" name="workbook" required accept=".xlsx" />
-                </label>
+                <ReadingUploadField defaultMonth={defaultInputMonth} />
               </Form>
             </Panel>
             {show("填报")}

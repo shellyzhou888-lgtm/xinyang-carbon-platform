@@ -727,6 +727,7 @@ type CommitResult = { id?: string; op: string; ok: boolean; message: string };
 export function SmartImportPanel({ org, year, hint }: { org: string; year: number; hint?: string }) {
   const locked = useContext(Locked);
   const router = useRouter();
+  const [source, setSource] = useState<"demo-xlsx" | "demo-docx" | "local">("demo-xlsx");
   const [file, setFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -738,14 +739,18 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
 
   async function handleParse(e: React.FormEvent) {
     e.preventDefault();
-    if (!file || locked) return;
+    if (locked || (source === "local" && !file)) return;
     setParsing(true);
     setError("");
     setCommitMsg("");
     setResults({});
     try {
       const form = new FormData();
-      form.append("file", file);
+      if (source === "local" && file) {
+        form.append("file", file);
+      } else {
+        form.append("demoFormat", source === "demo-docx" ? "docx" : "xlsx");
+      }
       form.append("org", org);
       form.append("year", String(year));
       const res = await fetch("/api/portal/smart-import", { method: "POST", body: form });
@@ -819,21 +824,40 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
       </div>
       <form className="op-fields" onSubmit={handleParse}>
         <label>
-          上传 Excel（.xlsx / .csv）或 Word（.docx）文档
-          <input
-            type="file"
-            accept=".xlsx,.docx,.csv"
-            disabled={locked}
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setPreview(null);
-              setError("");
-              setCommitMsg("");
-              setResults({});
-            }}
-          />
+          选取文件或内置模拟文档
+          <div className="op-choice-wrap">
+            <select
+              value={source}
+              disabled={locked}
+              onChange={(e) => {
+                setSource(e.target.value as "demo-xlsx" | "demo-docx" | "local");
+                setPreview(null);
+                setError("");
+                setCommitMsg("");
+                setResults({});
+              }}
+            >
+              <option value="demo-xlsx">【模拟档案】全流程能碳申报表（Excel .xlsx · 16条）</option>
+              <option value="demo-docx">【模拟档案】全流程能碳申报表（Word .docx · 16条）</option>
+              <option value="local">本地选取文件（.xlsx / .docx / .csv）</option>
+            </select>
+            {source === "local" && (
+              <input
+                type="file"
+                accept=".xlsx,.docx,.csv"
+                disabled={locked}
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] ?? null);
+                  setPreview(null);
+                  setError("");
+                  setCommitMsg("");
+                  setResults({});
+                }}
+              />
+            )}
+          </div>
         </label>
-        <button type="submit" disabled={!file || parsing || locked}>
+        <button type="submit" disabled={(source === "local" && !file) || parsing || locked}>
           {parsing ? "解析匹配中…" : "自动解析并匹配"}
         </button>
       </form>
@@ -917,6 +941,30 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
         </div>
       )}
     </div>
+  );
+}
+
+export function ReadingUploadField({ defaultMonth }: { defaultMonth: string }) {
+  const locked = useContext(Locked);
+  const [source, setSource] = useState<"demo" | "local">("demo");
+  return (
+    <label>
+      表计月报（可选内置模拟档案或本地上传）
+      <div className="op-choice-wrap">
+        <select value={source} disabled={locked} onChange={(e) => setSource(e.target.value as "demo" | "local")}>
+          <option value="demo">【模拟档案】表计月度读数（自动按当前企业表计生成 · {defaultMonth}）</option>
+          <option value="local">本地选取表计月报（.xlsx）</option>
+        </select>
+        {source === "demo" ? (
+          <>
+            <input type="hidden" name="demoWorkbook" value="yes" />
+            <input type="hidden" name="demoMonth" value={defaultMonth} />
+          </>
+        ) : (
+          <input type="file" name="workbook" required accept=".xlsx" disabled={locked} />
+        )}
+      </div>
+    </label>
   );
 }
 

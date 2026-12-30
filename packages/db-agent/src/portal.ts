@@ -704,6 +704,21 @@ export async function readingTemplate() {
   return book.xlsx.writeBuffer();
 }
 
+export async function readingDemoWorkbook(refs: string[], month: string) {
+  const book = new ExcelJS.Workbook(),
+    page = book.addWorksheet("企业月度表量");
+  page.addRow(["表号", "月份 YYYY-MM", "本期用量（未乘倍率）", "修正原因（首次选填）"]);
+  const list = refs.length ? refs : ["SIM-ELEC-01"];
+  list.forEach((ref, idx) => {
+    page.addRow([ref, month, String(1200 + idx * 350), "【模拟档案】自动填充月度测试读数"]);
+  });
+  page.columns.forEach((c) => {
+    c.width = 30;
+    c.numFmt = "@";
+  });
+  return Buffer.from(await book.xlsx.writeBuffer());
+}
+
 /** Compact dashboard query. No personal or account fields go to the map. */
 export async function parkBrief() {
   connect();

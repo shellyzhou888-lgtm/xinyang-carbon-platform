@@ -88,9 +88,13 @@ export async function POST(request: Request) {
   }
 
   const form = await request.formData().catch(() => null);
+  const demoFormat = String(form?.get("demoFormat") || "");
   const file = form?.get("file");
-  if (!(file instanceof File)) return Response.json({ error: "请选择 Excel (.xlsx) 或 Word (.docx) 文件" }, { status: 400 });
-  if (file.size > 5 * 1024 * 1024) return Response.json({ error: "文件大小不能超过 5 MB" }, { status: 400 });
+  const isDemo = demoFormat === "xlsx" || demoFormat === "docx";
+  if (!isDemo && !(file instanceof File))
+    return Response.json({ error: "请选择 Excel (.xlsx) / Word (.docx) 文件或内置模拟档案" }, { status: 400 });
+  if (!isDemo && file instanceof File && file.size > 5 * 1024 * 1024)
+    return Response.json({ error: "文件大小不能超过 5 MB" }, { status: 400 });
 
   const yearRaw = Number(form?.get("year"));
   const year = Number.isInteger(yearRaw) && yearRaw >= 2000 && yearRaw <= 2099 ? yearRaw : new Date().getFullYear();
@@ -101,7 +105,15 @@ export async function POST(request: Request) {
     const meters = data.entries
       .filter((e) => e.is_current && e.kind === "表计" && (!org || e.org === org))
       .map((e) => ({ ref: e.ref, title: e.body.title || e.ref, carrier: e.body.carrier || "" }));
-    const preview = await parseEnterpriseDocument(file.name, Buffer.from(await file.arrayBuffer()), {
+    const fileName = isDemo
+      ? `模拟档案-全流程能碳申报表-${year}.${demoFormat}`
+      : (file as File).name;
+    const buffer = isDemo
+      ? demoFormat === "docx"
+        ? smartImportWordTemplate("demo", year)
+        : await smartImportExcelTemplate("demo", year)
+      : Buffer.from(await (file as File).arrayBuffer());
+    const preview = await parseEnterpriseDocument(fileName, buffer, {
       carriers: data.carriers,
       meters,
       defaultYear: year,
