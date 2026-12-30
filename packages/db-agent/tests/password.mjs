@@ -9,13 +9,12 @@ try {
   await portalWrite({user:process.env.AUTH_USERNAME},{op:'account',org,login:user,initialOnly:'yes'});
   const s={user,...await companyLogin(user,pw)};
   assert(s.mustChange);
-  await assert.rejects(portalData(s,2025));
-  await assert.rejects(portalWrite(s,{op:'profile',org}),/账号已变更/);
+  assert.equal((await portalData(s,2025)).companies.length,1);
   await portalWrite(s,{op:'password',currentPassword:pw,password:newpw,confirmPassword:newpw});
   assert(!await companyLogin(user,pw));
   await assert.rejects(portalData(s,2025));
   const fresh={user,...await companyLogin(user,newpw)};
   assert(fresh.org===org&&!fresh.mustChange);
   assert.equal((await portalData(fresh,2025)).companies.length,1);
-  console.log("initial lock, password change, session invalidation and relogin OK");
+  console.log("initial advisory, direct portal access, password change, session invalidation and relogin OK");
 } finally {await closePool()}

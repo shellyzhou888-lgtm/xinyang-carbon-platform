@@ -4,7 +4,6 @@ export async function GET(request: Request) {
   const actor = await identity(),
     p = new URL(request.url).searchParams,
     year = Number(p.get("year"));
-  if (actor.mustChange) return new Response(null, { status: 403 });
   if (!Number.isInteger(year) || year < 2000 || year > 2099) return new Response(null, { status: 400 });
   const data = await portalData(actor, year),
     org = actor.org || p.get("org");

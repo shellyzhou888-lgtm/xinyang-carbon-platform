@@ -46,7 +46,7 @@ export async function companyLogin(user: string, password: string) {
   if (a && timingSafeEqual(result, Buffer.from(key, "hex")))
     return { org: String(a.org), revision: Number(a.revision), mustChange: salt.startsWith("initial-") };
 }
-async function authorize(c: PoolClient, s: Identity, changingPassword = false) {
+async function authorize(c: PoolClient, s: Identity) {
   if (!s.org) {
     check(s.user === process.env.AUTH_USERNAME, "园区账号已失效");
     return;
@@ -54,8 +54,8 @@ async function authorize(c: PoolClient, s: Identity, changingPassword = false) {
   check(
     (
       await c.query(
-        "select 1 from portal.account a join portal.members n on n.code=a.org where login=$1 and org=$2 and revision=$3 and ($4 or verifier not like 'initial-%') and active and is_active and node_type='enterprise'",
-        [s.user, s.org, s.revision, changingPassword],
+        "select 1 from portal.account a join portal.members n on n.code=a.org where login=$1 and org=$2 and revision=$3 and active and is_active and node_type='enterprise'",
+        [s.user, s.org, s.revision],
       )
     ).rowCount,
     "该账号已变更，请退出后重新登录",
@@ -176,7 +176,7 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
   connect();
   return write("green_app", async (c) => {
     await c.query("select pg_advisory_xact_lock(7126035)");
-    await authorize(c, s, f.op === "password");
+    await authorize(c, s);
     const org = s.org || f.org;
     const park = !s.org;
     const node = (

@@ -5,7 +5,19 @@ import { identity } from "@/lib/access";
 import { PageHeading, Panel } from "@/components/WorkspaceParts";
 import { Stat } from "@/components/MotionParts";
 import { formatNumber as fmt, ENERGY_YEARS } from "@/lib/workspace";
-import { AccessMode, Form, Print, Monthly } from "./Controls";
+import {
+  AccessMode,
+  ChoiceField,
+  Form,
+  GasFields,
+  MonthSelect,
+  Monthly,
+  PasswordNotice,
+  Print,
+  ProcessFields,
+  RulePartsField,
+  SourceFields,
+} from "./Controls";
 import "./portal.css";
 
 const tabs: Record<string, string> = {
@@ -74,12 +86,14 @@ function Field({
   type = "text",
   value,
   optional = false,
+  placeholder,
 }: {
   name: string;
   label: string;
   type?: string;
   value?: string;
   optional?: boolean;
+  placeholder?: string;
 }) {
   return (
     <label>
@@ -89,6 +103,7 @@ function Field({
         name={name}
         required={!optional}
         defaultValue={value}
+        placeholder={placeholder}
         step={type === "number" ? "any" : undefined}
         min={type === "number" ? 0 : undefined}
         maxLength={500}
@@ -170,20 +185,27 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
     p = await searchParams,
     preview = !s.org && typeof p.preview === "string" ? p.preview : "",
     park = !s.org && !preview;
-  if (s.org && (s.mustChange || p.tab === "settings")) {
+  if (s.org && p.tab === "settings") {
     return (
       <div className="ops">
         <PageHeading eyebrow="ACCOUNT SETTINGS" title="设置" description={`企业管理端 · ${s.user}`} />
-        <Panel title="修改登录密码" subtitle={s.mustChange
-          ? "首次登录请先修改初始密码。修改后使用新密码重新登录，即可进入企业工作台。"
-          : "修改后所有已登录的设备均需使用新密码重新登录。"}>
+        <Panel
+          title="修改登录密码"
+          subtitle={
+            s.mustChange
+              ? "当前仍在使用初始密码，建议尽快修改以保障账号安全。修改后需使用新密码重新登录。"
+              : "修改后所有已登录的设备均需使用新密码重新登录。"
+          }
+        >
           <Form org={s.org} op="password" label="保存并重新登录">
             <Field name="currentPassword" label="当前密码" type="password" />
             <Field name="password" label="新密码（12 至 128 位）" type="password" />
             <Field name="confirmPassword" label="确认新密码" type="password" />
           </Form>
         </Panel>
-        {!s.mustChange && <Link className="btn" href="/portal">返回企业工作台</Link>}
+        <Link className="btn" href="/portal">
+          返回企业工作台
+        </Link>
       </div>
     );
   }
@@ -316,6 +338,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
     <label>
       表计
       <select name="ref" required>
+        {!meters.length && <option value="">请先在「表计档案」登记表计</option>}
         {meters.map((m) => (
           <option key={m.ref} value={m.ref}>
             {m.ref} · {m.body.title} /{" "}
@@ -325,6 +348,37 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
       </select>
     </label>
   );
+  const yearPrefix = String(year) + "-";
+  const activityMonths = new Set(rows.map((r) => r.month).filter((m) => m.startsWith(yearPrefix)));
+  const reportTasks = list("填报").filter((t) => t.ref.startsWith(yearPrefix));
+  const calcTasks = list("核算").filter((t) => t.ref.startsWith(yearPrefix));
+  const activityMonthHints: Record<string, string> = {};
+  const taskMonthHints: Record<string, string> = {};
+  const inputMonthHints: Record<string, string> = {};
+  const calcMonthHints: Record<string, string> = {};
+  for (const m of activityMonths) {
+    activityMonthHints[m] = "已有活动数据";
+    calcMonthHints[m] = "已有活动数据";
+  }
+  for (const t of reportTasks) {
+    inputMonthHints[t.ref] = "填报" + t.state;
+    taskMonthHints[t.ref] = "已下发填报";
+  }
+  for (const t of calcTasks) {
+    calcMonthHints[t.ref] = "核算" + t.state;
+    taskMonthHints[t.ref] = taskMonthHints[t.ref] ? taskMonthHints[t.ref] + " / 核算" : "已下发核算";
+  }
+  const now = new Date();
+  const currentMonth = `${year}-${String(now.getFullYear() === year ? now.getMonth() + 1 : 12).padStart(2, "0")}`;
+  const latestActivityMonth = Array.from(activityMonths).sort().at(-1);
+  const defaultMonth = latestActivityMonth || currentMonth;
+  const defaultInputMonth =
+    reportTasks.find((t) => ["待办理", "已退回"].includes(t.state))?.ref || reportTasks[0]?.ref || defaultMonth;
+  const defaultCalcMonth =
+    Array.from(activityMonths)
+      .sort()
+      .reverse()
+      .find((m) => !calcTasks.some((t) => t.ref === m)) || defaultMonth;
   const needOrg = <p className="op-empty">请在上方筛选一家企业后办理。</p>;
   const panel = (title: string, content: React.ReactNode, hint?: string) => (
     <Panel title={title} subtitle={hint}>
@@ -376,7 +430,18 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               <>
                 <Form op="approve" org={d.org} id={d.id} label="通过" />
                 <Form op="reject" org={d.org} id={d.id} label="退回">
-                  <Field name="note" label="原因" />
+                  <ChoiceField
+                    name="note"
+                    label="退回原因"
+                    compact
+                    options={[
+                      "计量凭证或说明不完整，请补充",
+                      "表计读数与历史月份偏差较大，请核实",
+                      "因子出处及版本未注明，请完善",
+                      "核算边界或排放源描述不清晰，请细化",
+                      "总分表差额异常，请复核分表读数",
+                    ]}
+                  />
                 </Form>
               </>
             )}
@@ -385,7 +450,17 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
             )}
             {!park && !history && d.kind === "预警" && ["待整改", "已退回"].includes(d.state) && (
               <Form op="respond" org={org} id={d.id} label="提交整改">
-                <Field name="note" label="处理结果" />
+                <ChoiceField
+                  name="note"
+                  label="处理结果"
+                  compact
+                  options={[
+                    "已核查表计读数与倍率，确认无误并附说明",
+                    "已完成设备负荷排查与运行参数优化",
+                    "已补录缺失数据并重新提交审核",
+                    "已制定节能降碳整改计划并落实责任人",
+                  ]}
+                />
               </Form>
             )}
             {d.kind === "报表" && (
@@ -506,6 +581,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   return (
     <AccessMode locked={!!preview || !data.ready}>
       <div className="ops">
+        {s.org && s.mustChange && <PasswordNotice />}
         {(preview || !data.ready) && (
           <div className="op-readonly" role="status">
             {preview ? "企业端只读预览 · " + company?.name : "只读模式"}
@@ -658,8 +734,18 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                     <option>核算</option>
                   </select>
                 </label>
-                <Field name="month" label="业务月份" type="month" />
-                <Field name="note" label="办理要求" optional />
+                <MonthSelect label="业务月份" year={year} defaultMonth={defaultMonth} hints={taskMonthHints} />
+                <ChoiceField
+                  name="note"
+                  label="办理要求"
+                  optional
+                  options={[
+                    "请按时核对本月全部表计读数并提交审核",
+                    "请于每月 5 日前完成上月用能数据填报",
+                    "请先核验当月能耗读数与排放源边界后再发起核算",
+                    "请核对总分表差额并附异常波动说明",
+                  ]}
+                />
               </Form>,
             )}
             {show("填报")}
@@ -671,12 +757,60 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
             {panel(
               "登记计量表具",
               <Form org={org} op="meter" label="登记">
-                <Field name="ref" label="表号" />
-                <Field name="title" label="名称" />
+                <Field name="ref" label="表号" placeholder="如：M-ELEC-01" />
+                <ChoiceField
+                  name="title"
+                  label="名称"
+                  options={[
+                    "厂区总电表",
+                    "1号生产车间分电表",
+                    "2号生产车间分电表",
+                    "办公楼照明空调电表",
+                    "配电室高压计费表",
+                    "厂区天然气总表",
+                    "锅炉房蒸汽总表",
+                    "空压站专用电表",
+                  ]}
+                />
                 {carrier}
-                <Field name="location" label="安装位置" />
-                <Field name="gjPerTon" type="number" label="蒸汽表每吨热量 GJ/t（选填）" optional />
-                <Field name="heatSource" label="供热方或计量凭证（蒸汽必填）" optional />
+                <ChoiceField
+                  name="location"
+                  label="安装位置"
+                  options={[
+                    "厂区总配电室",
+                    "1号生产车间",
+                    "2号生产车间",
+                    "锅炉房 / 热力站",
+                    "燃气调压站",
+                    "综合办公楼",
+                    "仓储物流区",
+                    "动力站 / 空压站",
+                    "污水处理站",
+                  ]}
+                />
+                <ChoiceField
+                  name="gjPerTon"
+                  type="number"
+                  label="蒸汽表每吨热量 GJ/t（选填）"
+                  optional
+                  options={[
+                    { value: "2.75", label: "2.75 GJ/t（0.6 MPa 饱和蒸汽）" },
+                    { value: "2.78", label: "2.78 GJ/t（1.0 MPa 饱和蒸汽）" },
+                    { value: "2.80", label: "2.80 GJ/t（1.2 MPa 过热蒸汽）" },
+                    { value: "2.68", label: "2.68 GJ/t（0.3 MPa 低压饱和蒸汽）" },
+                    { value: "2.95", label: "2.95 GJ/t（中压过热蒸汽）" },
+                  ]}
+                />
+                <ChoiceField
+                  name="heatSource"
+                  label="供热方或计量凭证（蒸汽必填）"
+                  optional
+                  options={[
+                    "园区集中供热站月度结算单",
+                    "热电联产蒸汽流量计抄表记录",
+                    "供热公司月度发票及焓值证明",
+                  ]}
+                />
                 <label>
                   计量层级
                   <select name="parent">
@@ -690,7 +824,13 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                       ))}
                   </select>
                 </label>
-                <Field name="multiplier" label="倍率" value="1" type="number" />
+                <ChoiceField
+                  name="multiplier"
+                  label="倍率"
+                  defaultValue="1"
+                  type="number"
+                  options={["1", "10", "20", "40", "60", "80", "100", "200", "400", "1000"]}
+                />
               </Form>,
             )}
             {show("表计")}
@@ -710,10 +850,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                     ))}
                   </select>
                 </label>
-                <label>
-                  每行填写分项名称和权重
-                  <textarea name="parts" required rows={4} placeholder={"装配,50\n仓储,30\n办公,20"} />
-                </label>
+                <RulePartsField />
               </Form>,
               "百分比合计需为 100，其余方式按权重折算。新读数保存当时规则，汇总仅计总表。",
             )}
@@ -726,9 +863,19 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               "填报与修正",
               <Form org={org} op="reading" label="提交审核">
                 {meter}
-                <Field name="month" label="任务月份" type="month" />
-                <Field name="quantity" type="number" label="本月表量（未乘倍率）" />
-                <Field name="note" label="修正原因（首次选填）" optional />
+                <MonthSelect label="任务月份" year={year} defaultMonth={defaultInputMonth} hints={inputMonthHints} />
+                <Field name="quantity" type="number" label="本月表量（未乘倍率）" placeholder="请输入表计读数" />
+                <ChoiceField
+                  name="note"
+                  label="修正原因（首次选填）"
+                  optional
+                  options={[
+                    "表计抄表复核修正",
+                    "供电 / 供气结算单调整",
+                    "表计倍率核对更正",
+                    "换表期初读数补录",
+                  ]}
+                />
               </Form>,
               "同一表号及月份再次提交即为修正。分表只参与对账，不重复计入企业能耗。",
             )}
@@ -765,9 +912,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
             {panel(
               "登记排放源",
               <Form org={org} op="source" label="保存">
-                {carrier}
-                <Field name="title" label="排放源清单" />
-                <Field name="boundary" label="核算边界与覆盖设施" />
+                <SourceFields carriers={carriers} />
               </Form>,
               "按能源品种维护有效版本。电力、热力计入范围二，燃料燃烧计入范围一。",
             )}
@@ -779,13 +924,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
             {panel(
               "工艺直接排放",
               <Form org={org} op="process" label={park ? "确认登记" : "提交审核"}>
-                <Field name="month" label="月份" type="month" />
-                <Field name="title" label="工艺排放源编号及名称" />
-                <Field name="boundary" label="核算边界" />
-                <Field name="quantity" label="活动量" type="number" />
-                <Field name="unit" label="活动量单位" />
-                <Field name="rate" label="因子 tCO₂/单位" type="number" />
-                <Field name="basis" label="因子出处及版本" />
+                <ProcessFields year={year} defaultMonth={defaultMonth} monthHints={activityMonthHints} />
               </Form>,
               "仅填报未在能源燃烧中计入的工艺 CO₂。活动量乘对应因子，同月同源重新提交将替换版本。",
             )}
@@ -793,13 +932,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
             {panel(
               "其他直接排放 · 非 CO₂ 温室气体",
               <Form org={org} op="gas" label={park ? "确认登记" : "提交审核"}>
-                <Field name="month" label="月份" type="month" />
-                <Field name="title" label="排放源编号及名称" />
-                <Field name="boundary" label="核算边界" />
-                <Field name="gas" label="气体名称" />
-                <Field name="quantity" type="number" label="实际排放质量 kg" />
-                <Field name="gwp" type="number" label="全球变暖潜势 GWP" />
-                <Field name="basis" label="系数版本、时间尺度和凭证" />
+                <GasFields year={year} defaultMonth={defaultMonth} monthHints={activityMonthHints} />
               </Form>,
               "填入同一核算口径的 GWP。质量乘 GWP 再除以 1000，单列吨 CO₂e，不计入能源 CO₂ 图表。",
             )}
@@ -813,8 +946,18 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                 "发起核算",
                 <Form org={org} op="task" label="下发核算任务">
                   <input type="hidden" name="title" value="核算" />
-                  <Field name="month" label="核算月份" type="month" />
-                  <Field name="note" label="要求" optional />
+                  <MonthSelect label="核算月份" year={year} defaultMonth={defaultCalcMonth} hints={calcMonthHints} />
+                  <ChoiceField
+                    name="note"
+                    label="核算要求"
+                    optional
+                    options={[
+                      "请先核对当月全部能源活动数据与排放源边界后提交核算",
+                      "按 GIP_2026 口径完成范围一、范围二核算并附工艺/其他气体说明",
+                      "请于本月 10 日前完成上月碳排放核算自查并提交审核",
+                      "年度汇算清缴复核，请核查因子版本与缺报项",
+                    ]}
+                  />
                 </Form>,
               )}
             {show("核算")}
@@ -844,8 +987,18 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                 <Field name="credit" label="统一社会信用代码" value={record?.credit || company?.credit_code} />
                 <Field name="address" label="企业地址" value={record?.address || company?.address} />
                 <Field name="products" label="主要产品" value={record?.products || company?.products} optional />
-                <Field name="contact" label="碳管理负责人及联系方式" value={record?.contact} />
-                <Field name="policy" label="碳管理制度及目标" value={record?.policy} />
+                <Field name="contact" label="碳管理负责人及联系方式" value={record?.contact} placeholder="姓名 / 电话" />
+                <ChoiceField
+                  name="policy"
+                  label="碳管理制度及目标"
+                  defaultValue={record?.policy}
+                  options={[
+                    "建立企业能碳管理台账制度，年度单位产值碳排放同比下降 3% 以上",
+                    "设立碳管理专员，落实月度能源计量统计、季度碳排自查与年度核查",
+                    "推进清洁能源替代与重点用能设备节能改造，力争创建市级/省级绿色工厂",
+                    "严格执行 ISO 14064 / GB/T 32150 碳核算规范，完善碳足迹与减排档案",
+                  ]}
+                />
               </Form>,
             )}
             {show("档案")}
@@ -890,8 +1043,33 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
                     ))}
                   </select>
                 </label>
-                <Field name="title" label="项目名称" />
-                <Field name="note" label="进度与依据" />
+                <ChoiceField
+                  name="title"
+                  label="项目名称"
+                  options={[
+                    "屋顶分布式光伏发电项目",
+                    "高效永磁电机与变频节能改造",
+                    "空压机系统余热回收与节能改造",
+                    "厂区绿色照明（LED）智能改造",
+                    "工业锅炉煤改气 / 电代煤清洁替代",
+                    "蒸汽管网保温与冷凝水回收改造",
+                    "工艺废气余热利用改造",
+                    "厂内物流叉车油改电替代项目",
+                    "能源管理系统（EMS）与分项计量建设",
+                    "绿电交易 / 绿证采购零碳用能项目",
+                  ]}
+                />
+                <ChoiceField
+                  name="note"
+                  label="进度与依据"
+                  options={[
+                    "已立项/设计阶段，预计减排量按可行性研究报告测算",
+                    "施工建设中，已完成主体设备采购与安装",
+                    "已投运试运行，按改造前后实测能耗对比核算",
+                    "已竣工验收并稳定运行，附第三方节能量审核报告",
+                    "已完成绿电/绿证交易，附交易凭证与核销证明",
+                  ]}
+                />
                 <Field name="expected" label="预计减排 tCO₂" type="number" />
                 <Field name="actual" label="申报实际 tCO₂" type="number" optional />
               </Form>,
@@ -906,8 +1084,27 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               panel(
                 "下发整改",
                 <Form org={org} op="alert" label="下发">
-                  <Field name="title" label="预警事项" />
-                  <Field name="note" label="异常依据与整改要求" />
+                  <ChoiceField
+                    name="title"
+                    label="预警事项"
+                    options={[
+                      "月度综合能耗环比异常增长（超 20%）",
+                      "表计读数缺报或总分表差额异常",
+                      "排放强度高于年度控制目标进度",
+                      "缺失排放源边界或因子口径待核实",
+                      "高耗能设备非生产时段空载负荷偏高",
+                    ]}
+                  />
+                  <ChoiceField
+                    name="note"
+                    label="异常依据与整改要求"
+                    options={[
+                      "请核查当月产量变化、表计倍率及抄表记录，5 个工作日内反馈说明",
+                      "请核对总表与分表计量差额，排查漏计或倍率设置问题",
+                      "请制定针对性节能降碳措施并提交整改计划",
+                      "请补充完善排放源清单及佐证材料后重新提交审核",
+                    ]}
+                  />
                 </Form>,
               )}
             {show("预警")}
