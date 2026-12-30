@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { conversation, logMessage } from "@/lib/server";
-import { requestedNavigation, managerPrompt, type ManagerContext } from "@xinyang/db-agent";
+import { guidedNavigation, requestedNavigation, managerPrompt, type ManagerContext } from "@xinyang/db-agent";
 import { requestJson } from "@/lib/read-request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const active = new Set<string>();
+const active = new Map<string, Promise<void>>();
 
 export async function POST(req: Request) {
   const body = await requestJson(req, 16384).catch(() => null) as {
@@ -24,20 +24,28 @@ export async function POST(req: Request) {
       const emit = (text: string) => { if (!signal.aborted) controller.enqueue(encoder.encode(text)); };
       const send = (event: Record<string, unknown>) => emit(`data: ${JSON.stringify(event)}\n\n`);
       const heartbeat = setInterval(() => emit(": waiting\n\n"), 8000);
-      let locked = false;
+      let release: (() => void) | undefined;
       let cleanup: (() => void) | undefined;
       try {
-        const direct = requestedNavigation(message, body?.context ?? {});
+        const guided = guidedNavigation(message, body?.context ?? {});
+        const direct = guided?.navigation ?? requestedNavigation(message, body?.context ?? {});
         if (direct?.kind === "navigate") {
           send({ type:"start", conversationId });
           send({ type:"action", action:direct });
-          send({ type:"text", delta:"正在打开" + direct.title + "。" });
+          if (guided) send({type:"action",action:{kind:"focus",target:guided.target}});
+          else send({ type:"text", delta:"正在打开" + direct.title + "。" });
           send({ type:"done" });
           return;
         }
-        if (active.has(conversationId)) throw new Error("当前对话正在执行任务");
-        active.add(conversationId);
-        locked = true;
+        // An interrupted request can still be cleaning up Pi subscriptions and audit writes.
+        // Never attach the next turn to a manager while its previous turn is draining.
+        const previous = active.get(conversationId);
+        if (previous) {
+          await previous;
+          if (signal.aborted) return;
+          if (active.has(conversationId)) throw new Error("当前对话正在执行任务");
+        }
+        active.set(conversationId,new Promise<void>(resolve => { release = resolve; }));
         const { agent, sessionId } = await conversation(conversationId);
         if (signal.aborted) return;
         if (agent.state.isStreaming) throw new Error("当前对话正在执行任务");
@@ -54,7 +62,7 @@ export async function POST(req: Request) {
             send({ type:"tool_start", id:event.toolCallId, name:label || event.toolName });
           } else if (event.type === "tool_execution_end") {
             send({ type:"tool_end", id:event.toolCallId, isError:event.isError });
-            if (!event.isError && ["open_workspace","plot_metric","run_diagnosis"].includes(event.toolName)) {
+            if (!event.isError && ["open_workspace","plot_metric","run_diagnosis","focus_workspace"].includes(event.toolName)) {
               const action = event.result?.details?.action;
               if (action) send({ type:"action", action });
             }
@@ -74,7 +82,7 @@ export async function POST(req: Request) {
       } finally {
         clearInterval(heartbeat);
         cleanup?.();
-        if (locked) active.delete(conversationId);
+        if (release) { active.delete(conversationId); release(); }
         if (!cancel.signal.aborted) controller.close();
       }
     },

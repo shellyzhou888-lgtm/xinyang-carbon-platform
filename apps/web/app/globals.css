@@ -2260,3 +2260,13 @@ tbody tr:nth-child(even) td { background: var(--surface-2); }
 .manager-result .chart { height:210px; width:100%; }
 .manager-result summary, .manager-result a { cursor:pointer; color:var(--text); text-decoration:underline; text-underline-offset:3px; }
 .manager-result p { margin:6px 0; color:var(--text-2); }
+
+#workspace-content [data-manager-focus] {
+  outline:3px solid var(--accent); outline-offset:-3px;
+  box-shadow:0 0 0 5px rgb(var(--ink) / .12);
+}
+.assistant-drawer[data-guide=left] { left:18px; right:auto; }
+.assistant-drawer[data-guide=compact] { top:auto; max-height:126px; }
+.assistant-drawer[data-guide=compact] .chat-log,
+.assistant-drawer[data-guide=compact] .assistant-bar { display:none; }
+.assistant-drawer[data-guide=compact] textarea { height:45px; padding:8px; }

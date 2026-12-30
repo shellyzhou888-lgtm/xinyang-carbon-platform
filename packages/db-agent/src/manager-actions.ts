@@ -15,6 +15,7 @@ const pages = {
 const metrics = ["月度综合能耗", "月度碳排放", "能源结构", "企业能耗排名"] as const;
 type Metric = typeof metrics[number];
 export type ManagerAction =
+  | { kind: "focus"; target: string }
   | { kind: "navigate"; title: string; href: string }
   | { kind: "chart"; title: string; unit: string; style: "bar" | "line"; rows: { name: string; value: number | null }[] }
   | { kind: "diagnosis"; title: string; href: string; findings: string[]; strategies: string[]; gaps: string[]; forecast: string };
@@ -81,11 +82,17 @@ const diagnosis: AgentTool<typeof diagnose> = {
     return result(action, { ...action, effect, note:"问题与策略各最多展示五项，效果为情景测算" });
   },
 };
-export const managerActions = [openPage, chart, diagnosis];
+const focusSchema = Type.Object({target:Type.String({minLength:1,maxLength:48})});
+const focus: AgentTool<typeof focusSchema> = {
+  name:"focus_workspace", label:"定位页面内容", parameters:focusSchema,
+  description:"用户明确要求定位或标出图表、指标、内容标签时调用。传入标题关键词。可先打开指定页面再定位。只有浏览器能确认是否找到，不能声称已找到。",
+  async execute(_, {target}) { return result({kind:"focus",target}, {status:"已请求浏览器定位",target}); },
+};
+export const managerActions = [openPage, chart, diagnosis, focus];
 
 // Only exact navigation commands bypass the model. Leave questions and compound requests to Pi.
 export function requestedNavigation(message: string, context: {page?:string; tab?:string; year?:number} = {}) {
-  const match = message.replace(/\s/g,"").match(/^(?:小云[，,]?)?(?:请)?(?:帮我)?(?:打开|切换到?|切到|跳转到?|进入|回到|返回)(?:(20\d{2})年?)?([\u4e00-\u9fff]*)[。！!]?$/);
+  const match = message.replace(/\s/g,"").match(/^(?:小云[，,]?)?(?:请)?(?:帮我)?(?:先)?(?:打开|切换到?|切到|跳转到?|进入|回到|返回)(?:(20\d{2})年?的?)?([\u4e00-\u9fff]*)[。！!]?$/);
   if (!match) return;
   const [, explicit, label] = match;
   const aliases: Record<string,string> = {
@@ -98,4 +105,12 @@ export function requestedNavigation(message: string, context: {page?:string; tab
   const title = label ? aliases[label] ?? label : explicit && current?.[0];
   if (!title || !Object.hasOwn(pages, title)) return;
   return destination(title, explicit ? Number(explicit) : context.year ?? 2025);
+}
+
+// Validate both halves before taking any action. Leave ambiguous requests to Pi.
+export function guidedNavigation(message:string, context:Parameters<typeof requestedNavigation>[1]) {
+  const pair = message.trim().match(/^(.+?)(?:[，,]\s*(?:然后|再|并)?|然后|再|并)\s*(?:帮我)?(?:指出|高亮|标出|定位到|找到)([^，,。；！？]{1,48})[。！]?$/);
+  if (!pair || !pair[2].trim() || /然后|并|再|解释/.test(pair[2])) return;
+  const navigation = requestedNavigation(pair[1], context);
+  if (navigation?.kind === "navigate") return { navigation, target:pair[2] };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { guideCommand, highlight, waitForWorkspace, workspaceItems } from "@/lib/workspace-guide";
 import { useVoice } from "./VoiceAssistant";
 import MetricChart from "./MetricChart";
 import Link from "next/link";
@@ -17,9 +18,10 @@ const friendly = (message: string) =>
   : /HTTP 401/.test(message) ? "登录已过期，请刷新页面重新登录。"
   : message;
 
-const EXAMPLES = ["打开 2025 年碳流网络", "画出 2025 年月度能耗和碳排放趋势", "运行 2025 年能碳诊断，列出优先策略并打开定位溯源"];
+const EXAMPLES = ["本页有哪些图表？", "打开排放分析，再标出年度排放额度使用率", "打开 2025 年碳流网络", "画出 2025 年月度能耗和碳排放趋势", "运行 2025 年能碳诊断，列出优先策略并打开定位溯源"];
 
 function Result({ action }: { action: ManagerAction }) {
+  if (action.kind === "focus") return null;
   if (action.kind === "chart") return <section className="manager-result">
     <b>{action.title}</b>
     <MetricChart rows={action.rows} label={action.title} unit={action.unit} kind={action.style} />
@@ -52,12 +54,27 @@ export default function ChatPanel({ year }: { year:number }) {
   const { health } = useHealth();
   const unavailable = !health.loading && health.checkedAt && !health.agent.ok;
 
+  useEffect(() => {
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [messages]);
+
+  function interrupt() {
+    const previous = task.current;
+    if (!previous) return;
+    previous.abort();
+    task.current = null;
+    setBusy(false);
+    update(m => ({...m, error:"已停止", tools:m.tools.map(t => t.state === "执行中" ? {...t,state:"中止"} : t)}));
+  }
+
   const update = (fn: (m: Msg) => Msg) =>
     setMessages((all) => [...all.slice(0, -1), fn(all[all.length - 1])]);
 
   async function send(text: string, audio?: AudioContext) {
     const message = text.trim();
-    if (!message || task.current) return;
+    if (!message) return;
+    interrupt();
     if (!audio) voice.stopSound();
     voice.setStatus("");
     const request = new AbortController();
@@ -67,11 +84,23 @@ export default function ChatPanel({ year }: { year:number }) {
     setBusy(true);
     setMessages((all) => [...all, { role: "user", text: message, tools: [], actions: [] }, { role: "assistant", text: "", tools: [], actions: [] }]);
     try {
+      const guide = guideCommand(message);
+      if (guide) {
+        const titles = workspaceItems().map(item => item.title);
+        answer = guide.target ? highlight(guide.target)
+          : titles.length ? "本页可定位的内容有 " + titles.map((title,i) => (i+1) + ". " + title).join("、") + "。可以说“标出" + titles[0] + "”。"
+          : "本页暂未找到可定位的图表或指标。";
+        update(m => ({...m,text:answer}));
+        if (audio) void voice.speak(answer,audio);
+        return;
+      }
+      let pendingHref = "";
       const res = await fetch("/api/agent", {
         method: "POST", signal:request.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversationId: conversationId.current, message, context: { page, year, tab:params.get("tab") } }),
       });
+      request.signal.throwIfAborted();
       if (res.status === 400) throw new Error("请将任务控制在 3000 字以内。");
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       const reader = res.body.getReader();
@@ -79,6 +108,7 @@ export default function ChatPanel({ year }: { year:number }) {
       let buffer = "";
       for (;;) {
         const { value, done } = await reader.read();
+        request.signal.throwIfAborted();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const parts = buffer.split("\n\n");
@@ -96,23 +126,32 @@ export default function ChatPanel({ year }: { year:number }) {
             update(m => ({ ...m, tools:m.tools.map(t => t.id === ev.id ? { ...t, state:ev.isError ? "失败" : "完成" } : t) }));
           } else if (ev.type === "action") {
             const action: ManagerAction = ev.action;
-            update(m => ({ ...m, actions:[...m.actions, action] }));
-            if (action.kind === "navigate" && !request.signal.aborted) router.push(action.href);
+            if (action.kind === "focus") {
+              if (pendingHref) await waitForWorkspace(pendingHref,request.signal);
+              const feedback = highlight(action.target);
+              answer += feedback;
+              update(m => ({...m,text:m.text + feedback}));
+            } else {
+              update(m => ({ ...m, actions:[...m.actions, action] }));
+              if (action.kind === "navigate") {
+                pendingHref = action.href;
+                router.push(action.href);
+              }
+            }
           } else if (ev.type === "done") complete = true;
           else if (ev.type === "error") throw new Error(ev.message);
         }
-        logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
       }
       if (!complete) throw new Error("连接中断，请重试。");
       if (audio && answer) void voice.speak(answer.replace(/[*#`|]/g,""), audio);
       else if (audio) voice.stopSound();
     } catch (err) {
+      if (task.current !== request) return;
       voice.stopSound();
       update(m => ({ ...m, tools:m.tools.map(t => t.state === "执行中" ? {...t,state:"中止"} : t),
         error:request.signal.aborted ? "已停止" : friendly(err instanceof Error ? err.message : String(err)) }));
     } finally {
-      task.current = null;
-      setBusy(false);
+      if (task.current === request) { task.current = null; setBusy(false); }
     }
   }
 
@@ -122,7 +161,7 @@ export default function ChatPanel({ year }: { year:number }) {
       <div className="chat-log" ref={logRef}>
         {messages.length === 0 && (unavailable ? (
           <div className="chat-setup">
-            <b>当前可直接切换页面和年份</b>
+            <b>可直接切换页面、年份和定位图表</b>
             <p>网站未读取到 DeepSeek 模型密钥。请在项目根目录的 <code>.env</code> 中加入一行 <code>DEEPSEEK_API_KEY=sk-…</code>，然后重启网站。</p>
             <p className="muted">例如，输入“打开 2025 年能流网络”。</p>
           </div>
@@ -151,13 +190,13 @@ export default function ChatPanel({ year }: { year:number }) {
         />
         <div className="chat-actions">
           <button type="button" className="btn-ghost small" onClick={() => { voice.stopSound(); setMessages([]); conversationId.current = ""; }} disabled={busy || recording || !messages.length}>新对话</button>
-          {voice.speaking ? <button type="button" className="btn-ghost small" onClick={voice.stopSound}>停止播报</button> :
-            <button type="button" className="btn-ghost small" disabled={busy || voice.transcribing || voice.opening || !health.voice.ok}
-              title={health.voice.ok ? "点击说话，最长 12 秒" : "千问语音未配置或暂不可用"} onClick={voice.microphone}>
-              {voice.listening ? "结束并发送" : voice.opening ? "连接中" : "语音"}
-            </button>}
-          {busy ? <button type="button" className="btn-primary small" onClick={() => task.current?.abort()}>停止</button> :
-            <button type="submit" className="btn-primary small" disabled={recording || !input.trim()}>发送</button>}
+          {voice.speaking && <button type="button" className="btn-ghost small" onClick={voice.stopSound}>停播</button>}
+            <button type="button" className="btn-ghost small" disabled={voice.transcribing || voice.opening || !health.voice.ok}
+              title={health.voice.ok ? "点击说话，最长 12 秒" : "千问语音未配置或暂不可用"} onClick={() => { interrupt(); void voice.microphone(); }}>
+              {voice.listening ? "结束并发送" : voice.opening ? "连接中" : busy || voice.speaking ? "打断说话" : "语音"}
+            </button>
+          {busy && !input.trim() ? <button type="button" className="btn-primary small" onClick={interrupt}>停止</button> :
+            <button type="submit" className="btn-primary small" disabled={recording || !input.trim()}>{busy ? "改口" : "发送"}</button>}
         </div>
       </form>
     </>

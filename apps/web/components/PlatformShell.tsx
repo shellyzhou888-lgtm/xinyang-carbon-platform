@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import ChatPanel from "./ChatPanel";
 
@@ -114,14 +114,14 @@ function Shell({ children, user,company }: Props) {
       <main id="workspace-content" className="page" key={themeRevision}>{children}</main>
     </div>
 
-    <AnimatePresence>
-      {chatOpen && <motion.section className="assistant-drawer" aria-label="小云总管助手"
+    {!company && <Activity mode={chatOpen ? "visible" : "hidden"}>
+      <motion.section className="assistant-drawer" aria-label="小云总管助手"
         initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 40 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
         <div className="assistant-bar"><div><b>小云 · 园区总管</b><small>页面操作 · 图表分析 · 能碳诊断</small></div>
           <button type="button" className="icon-btn" aria-label="关闭数据助手" onClick={() => { setChatOpen(false); chatButton.current?.focus(); }}><IconClose /></button></div>
         <ChatPanel year={year} />
-      </motion.section>}
-    </AnimatePresence>
+      </motion.section>
+    </Activity>}
     {!company && !chatOpen && <button className="manager-mascot" type="button" title="小云总管 · 语音或文字下达任务" aria-label="打开小云总管" onClick={() => setChatOpen(true)} />}
   </div>;
 }

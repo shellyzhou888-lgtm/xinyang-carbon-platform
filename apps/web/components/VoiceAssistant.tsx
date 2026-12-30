@@ -20,6 +20,7 @@ export function useVoice(send: (text: string, context: AudioContext) => void) {
 
   useEffect(() => () => {
     record.current?.stop(false);
+    setStatus("");
     transcribe.current?.cancel();
     stopSound();
   }, []);
@@ -117,10 +118,18 @@ export function useVoice(send: (text: string, context: AudioContext) => void) {
       const upload = streamVoiceInput(context.sampleRate, (partial) => setStatus(partial));
       transcribe.current = upload;
       let sampleCount = 0;
+      let voiced = 0, quiet = 0;
+      // End a spoken command after a pause. Short noises alone never trigger a submit.
+
       processor.onaudioprocess = (event) => {
         const samples = Float32Array.from(event.inputBuffer.getChannelData(0));
         sampleCount += samples.length;
         upload.append(samples);
+        const rms = Math.sqrt(samples.reduce((sum,n) => sum + n*n,0) / samples.length);
+        if (rms > 0.018) { voiced += samples.length; quiet = 0; }
+        else quiet += samples.length;
+        if (voiced > context.sampleRate * 0.24 && quiet > context.sampleRate * 1.15)
+          record.current?.stop(true);
       };
       capture.connect(processor);
       processor.connect(silent);
@@ -165,6 +174,7 @@ export function useVoice(send: (text: string, context: AudioContext) => void) {
         },
       };
       setListening(true);
+      setStatus("正在听，停顿后自动发送，也可以点击结束。");
 
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
