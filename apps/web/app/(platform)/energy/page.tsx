@@ -20,10 +20,10 @@ const DESCRIPTIONS: Record<string, string> = {
   heat: "查看园区空间分布、月度走势与能源结构。",
   consumption: "查看企业月度用能、总量贡献与年度预算进度。",
   flow: "追踪园区、企业、厂区与产线的供能路径。",
-  renewable: "查看绿能来源、可再生属性与储能充电用量。",
+  renewable: "查看园区能源结构构成、可再生能源占比与储能充电用量。",
   intensity: "比较企业单位产值能耗，查看园区能源利用指标。",
 };
-const TABS = [["heat", "数字孪生"], ["consumption", "用能分析"], ["flow", "能流网络"], ["renewable", "绿能利用"], ["intensity", "能效对标"]] as const;
+const TABS = [["heat", "数字孪生"], ["consumption", "用能分析"], ["flow", "能流网络"], ["renewable", "能源结构"], ["intensity", "能效对标"]] as const;
 
 export default async function Energy({ searchParams }: { searchParams: Promise<{ year?: string; tab?: string }> }) {
   const sp = await searchParams, year = ENERGY_YEARS.some(y => y === Number(sp.year)) ? Number(sp.year) : selectedYear();
@@ -50,10 +50,10 @@ export default async function Energy({ searchParams }: { searchParams: Promise<{
   const energyBudget = extended?.budget.find(row => row.kind === "energy");
   const prevMonthly = monthlyByYear[twinYears.indexOf(year - 1)] ?? [];
   const link = ([key, label]: readonly [string, string]) => ({ key, label, href: `/energy?year=${year}&tab=${key}` });
-  const tabs = <BusinessNavigation id="energy" active={tab} items={[...TABS.map(link), {key:"meter",label:"计量管理",href:`/portal?section=energy&tab=meter&year=${year}`}]} />;
+  const tabs = <BusinessNavigation id="energy" active={tab} items={[...TABS.map(link), {key:"meter",label:"能源计量与监测",href:`/portal?section=energy&tab=meter&year=${year}`}]} />;
 
   return <div className={`analysis-workspace energy-workspace ${tab === "consumption" ? "consumption-workspace" : tab === "renewable" ? "energy-detail-workspace" : tab === "intensity" ? "screen-board intensity-workspace" : "screen-board"} tone-energy`}>
-    <PageHeading eyebrow={`ENERGY MANAGEMENT · ${year} 年度`} title="能源管理" description={DESCRIPTIONS[tab]} ><MoreLink href={`/portal?section=energy&tab=report&year=${year}`}> 能耗报表</MoreLink></PageHeading>
+    <PageHeading eyebrow={`ENERGY MANAGEMENT · ${year} 年度`} title="能源计量与监测管理" description={DESCRIPTIONS[tab]} ><MoreLink href={`/portal?section=energy&tab=report&year=${year}`}> 报表中心</MoreLink></PageHeading>
     <DataError error={error} />
     <div className="kpi-grid">
       <KpiCard featured label={`${year} 年综合能耗`} value={data?.tce} unit="tce" digits={0} tone="energy" previous={annual(year - 1)?.tce} spark={monthly.map((row) => row.tce)} foot="同比上年 · 月度走势" />

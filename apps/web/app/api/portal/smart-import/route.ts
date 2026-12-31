@@ -105,6 +105,21 @@ export async function POST(request: Request) {
     const meters = data.entries
       .filter((e) => e.is_current && e.kind === "表计" && (!org || e.org === org))
       .map((e) => ({ ref: e.ref, title: e.body.title || e.ref, carrier: e.body.carrier || "" }));
+    const readingSums = new Map<string, { sum: number; count: number; carrier: string }>();
+    for (const e of data.entries) {
+      if (e.is_current && e.kind === "读数" && (!org || e.org === org)) {
+        const meterRef = e.ref.includes("/") ? e.ref.slice(e.ref.indexOf("/") + 1) : e.ref;
+        const val = Number(e.body.reading || e.body.quantity);
+        if (Number.isFinite(val) && val > 0) {
+          const prev = readingSums.get(meterRef) ?? { sum: 0, count: 0, carrier: e.body.carrier || "" };
+          prev.sum += val;
+          prev.count += 1;
+          readingSums.set(meterRef, prev);
+        }
+      }
+    }
+    const meterStats: Record<string, { avg: number; carrier: string }> = {};
+    for (const [ref, s] of readingSums) meterStats[ref] = { avg: s.sum / s.count, carrier: s.carrier };
     const fileName = isDemo
       ? `模拟档案-全流程能碳申报表-${year}.${demoFormat}`
       : (file as File).name;
@@ -116,6 +131,7 @@ export async function POST(request: Request) {
     const preview = await parseEnterpriseDocument(fileName, buffer, {
       carriers: data.carriers,
       meters,
+      meterStats,
       defaultYear: year,
     });
     return Response.json(preview);

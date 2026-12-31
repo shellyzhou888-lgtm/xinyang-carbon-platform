@@ -326,6 +326,19 @@
   width: 18px;
   height: 18px;
 }
+.op-warn {
+  flex-basis: 100%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--energy) 16%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--energy) 45%, transparent);
+  color: var(--text);
+  font-size: 13px;
+}
+.op-warn-inline {
+  color: var(--energy) !important;
+  font-weight: 600;
+}
 .op-fields textarea {
   background: var(--surface-3);
   border: 1px solid var(--surface-4);

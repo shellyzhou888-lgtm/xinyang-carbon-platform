@@ -12,6 +12,7 @@ export type SmartImportItem = {
   fields: Record<string, string>;
   ready: boolean;
   warning?: string;
+  anomaly?: string;
 };
 
 export type SmartImportPreview = {
@@ -25,8 +26,48 @@ export type SmartImportPreview = {
 export type SmartImportContext = {
   carriers: { code: string; name: string; unit: string }[];
   meters: { ref: string; title: string; carrier: string }[];
+  meterStats?: Record<string, { avg: number; carrier: string }>;
   defaultYear: number;
 };
+
+const CARRIER_MAX_MONTHLY: Record<string, { max: number; unit: string }> = {
+  ELEC: { max: 5_000_000, unit: "kWh" },
+  HEAT: { max: 50_000, unit: "GJ" },
+  GAS: { max: 500_000, unit: "m³" },
+  OIL: { max: 5_000, unit: "t" },
+  COAL: { max: 10_000, unit: "t" },
+};
+
+export function checkReadingAnomaly(
+  quantityRaw: string,
+  carrierCode: string,
+  historicalAvg?: number,
+): string | undefined {
+  const q = Number(quantityRaw);
+  if (!Number.isFinite(q)) return undefined;
+  if (q === 0) return "数值为 0，请确认本月是否停产或表计停用";
+  if (historicalAvg && historicalAvg > 0) {
+    const ratio = q / historicalAvg;
+    if (ratio > 1.5) return `较历史月均（${Number(historicalAvg.toFixed(2))}）偏高 ${Math.round((ratio - 1) * 100)}%，请核对读数与倍率`;
+    if (ratio < 0.5) return `较历史月均（${Number(historicalAvg.toFixed(2))}）偏低 ${Math.round((1 - ratio) * 100)}%，请核对是否漏抄`;
+  }
+  const group = carrierCode.startsWith("ELEC")
+    ? "ELEC"
+    : carrierCode.startsWith("HEAT")
+      ? "HEAT"
+      : carrierCode.includes("GAS") || carrierCode.startsWith("NG")
+        ? "GAS"
+        : carrierCode.includes("COAL")
+          ? "COAL"
+          : carrierCode
+            ? "OIL"
+            : "";
+  const limit = group ? CARRIER_MAX_MONTHLY[group] : undefined;
+  if (limit && q > limit.max) {
+    return `超过单月常规阈值（${limit.max.toLocaleString()} ${limit.unit}），请核查单位是否误填`;
+  }
+  return undefined;
+}
 
 type ExtractedTable = {
   name: string;
@@ -352,6 +393,11 @@ export async function parseEnterpriseDocument(
         if (!ref) missing.push("表号");
         if (!month) missing.push(`月份（无法识别「${monthRaw || "空"}」）`);
         if (!quantity) missing.push("用量");
+        const matchedMeter = context.meters.find((m) => m.ref === ref);
+        const stat = ref ? context.meterStats?.[ref] : undefined;
+        const anomaly = quantity
+          ? checkReadingAnomaly(quantity, matchedMeter?.carrier || stat?.carrier || "", stat?.avg)
+          : undefined;
         items.push({
           id: `item-${++seq}`,
           op,
@@ -361,6 +407,7 @@ export async function parseEnterpriseDocument(
           fields: { ref, month, quantity, note },
           ready: missing.length === 0,
           warning: missing.length ? `缺少：${missing.join("、")}` : undefined,
+          anomaly,
         });
       } else if (op === "source") {
         const carrierRaw = get([/能源|品种/]);

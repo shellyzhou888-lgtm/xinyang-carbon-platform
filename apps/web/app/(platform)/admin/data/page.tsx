@@ -43,7 +43,7 @@ export default async function DataManagement({ searchParams }: { searchParams: P
             <div className="intake-row"><span>03</span><div><b>版本更新</b><p>测算值接入计量数据后按版本更新，保留历史版本和治理记录。</p></div></div>
           </div>
         </Panel>
-        <Panel title="核算因子库" subtitle="按类别汇总，适用年度与依据由计算引擎选择">
+        <Panel title="排放因子库" subtitle="按类别汇总，适用年度与依据由计算引擎选择，支持年度更新与发布审核" action={<MoreLink href={`/portal?section=carbon&tab=factor&year=${year}`}>管理与年度更新 →</MoreLink>}>
           <div className="list">{data?.factors.map((row) => <div className="list-row" key={row.kind}><div><b>{FACTORS[row.kind] || row.kind}</b><small>{row.kind}</small></div><div className="list-figure"><span className="num">{row.records}</span><small>条</small></div></div>)}</div>
         </Panel>
       </div>

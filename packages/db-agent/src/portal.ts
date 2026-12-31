@@ -156,17 +156,30 @@ export async function portalData(s: Identity, year: number, archive = "", previe
       await c.query<{
         id: string;
         name: string;
+        energyCode: string;
         value: string;
         unit: string;
         source: string;
         valid: string;
+        validFrom: string;
+        validTo: string;
         kind: string;
         variant: string;
+        status: string;
+        approvedBy: string;
       }>(
-        `select f.factor_id::text id,t.name,f.factor_kind kind,f.variant,f.value::text,f.unit,s.title source,concat(f.valid_from,' 至 ',coalesce(f.valid_to::text,'长期')) valid from core.factor f join core.factor_source s using(source_id) join core.energy_type t on t.code=f.energy_type_code where status='approved' order by f.factor_id desc`,
+        `select f.factor_id::text id,t.name,f.energy_type_code as "energyCode",f.factor_kind kind,coalesce(f.variant,'default') variant,coalesce(f.value::text,'') value,f.unit,s.title source,concat(f.valid_from,' 至 ',coalesce(f.valid_to::text,'长期')) valid,f.valid_from::text as "validFrom",coalesce(f.valid_to::text,'') as "validTo",f.status,coalesce(f.approved_by,'') as "approvedBy" from core.factor f join core.factor_source s using(source_id) join core.energy_type t on t.code=f.energy_type_code where ($1::boolean or f.status='approved') order by case f.status when 'draft' then 0 when 'approved' then 1 else 2 end, f.valid_from desc, f.factor_id desc`,
+        [!filter],
       )
     ).rows;
-    return { ready, companies, entries, accounts, carriers, factors, rows: await lines(c, filter, year, ready) };
+    const factorSources = filter
+      ? []
+      : (
+          await c.query<{ id: string; code: string; title: string; docNo: string; publishedOn: string }>(
+            `select source_id::text id, code, title, coalesce(doc_no,'') as "docNo", coalesce(published_on::text,'') as "publishedOn" from core.factor_source order by published_on desc nulls last, source_id desc`,
+          )
+        ).rows;
+    return { ready, companies, entries, accounts, carriers, factors, factorSources, rows: await lines(c, filter, year, ready) };
   });
 }
 export type PortalData = Awaited<ReturnType<typeof portalData>>;
@@ -185,8 +198,8 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
         [org],
       )
     ).rows[0];
-    check(node && (org !== "XYEDZ" || f.op === "report"), "请选择已建档企业");
-    check(node.node_id||["account","password","profile","alert","respond","approve","reject"].includes(f.op),"该企业尚未绑定核算对象，请先在园区核实核算边界");
+    check(node && (org !== "XYEDZ" || ["report", "factor_create", "factor_status"].includes(f.op)), "请选择已建档企业");
+    check(node.node_id||["account","password","profile","alert","respond","approve","reject","factor_create","factor_status"].includes(f.op),"该企业尚未绑定核算对象，请先在园区核实核算边界");
     const current = async (kind: string, ref: string): Promise<Entry | undefined> =>
       (
         await c.query(`select ${columns} from portal.entry where org=$1 and kind=$2 and ref=$3 and is_current`, [
@@ -226,6 +239,92 @@ export async function portalWrite(s: Identity, f: Fields, file?: Buffer) {
       return { batch, record };
     };
     const { op, ref, month, carrier, note, title } = f;
+    if (op === "factor_create" && park) {
+      const kind = f.factorKind || "co2_per_unit";
+      check(
+        ["co2_per_unit", "co2_per_tj", "std_coal", "ncv", "carbon_content", "oxidation_rate"].includes(kind),
+        "因子类型无效",
+      );
+      check((await c.query("select 1 from core.energy_type where code=$1", [carrier])).rowCount, "请选择有效能源品种");
+      check(positive(f.value) && +f.value >= 0, "请填写有效非负采用值");
+      need("unit", "validFrom");
+      check(/^\d{4}-\d{2}-\d{2}$/.test(f.validFrom), "生效日期格式应为 YYYY-MM-DD");
+      check(!f.validTo || /^\d{4}-\d{2}-\d{2}$/.test(f.validTo), "失效日期格式应为 YYYY-MM-DD");
+      const variant = (f.variant || "default").trim();
+      let sourceId = f.sourceId;
+      if (!sourceId || sourceId === "__new__") {
+        need("sourceTitle");
+        const code =
+          (f.sourceCode || "").trim() ||
+          `CUSTOM_${f.validFrom.slice(0, 4)}_${Date.now().toString(36).toUpperCase()}`;
+        const existing = (await c.query("select source_id::text id from core.factor_source where code=$1", [code])).rows[0];
+        if (existing) {
+          sourceId = existing.id;
+        } else {
+          sourceId = (
+            await c.query(
+              "insert into core.factor_source(code,title,doc_no,published_on,note) values($1,$2,$3,$4,$5) returning source_id::text id",
+              [code, f.sourceTitle, f.docNo || null, f.validFrom, f.note || "平台在线维护年度更新出处"],
+            )
+          ).rows[0].id;
+        }
+      }
+      const publishNow = f.publishNow === "yes";
+      const dup = (
+        await c.query(
+          "select 1 from core.factor where factor_kind=$1 and energy_type_code=$2 and basis='default' and coalesce(variant,'default')=$3 and source_id=$4 and valid_from=$5",
+          [kind, carrier, variant, sourceId, f.validFrom],
+        )
+      ).rowCount;
+      check(!dup, "同品种、同口径、同出处和同生效日的因子已存在，请调整生效日期或出处");
+      const inserted = (
+        await c.query(
+          `insert into core.factor(factor_kind,energy_type_code,basis,variant,value,unit,source_id,valid_from,valid_to,status,approved_by,approved_at,note)
+           values($1,$2,'default',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning factor_id::text id`,
+          [
+            kind,
+            carrier,
+            variant,
+            f.value,
+            f.unit,
+            sourceId,
+            f.validFrom,
+            f.validTo || null,
+            publishNow ? "approved" : "draft",
+            publishNow ? s.user : null,
+            publishNow ? new Date().toISOString() : null,
+            f.note || null,
+          ],
+        )
+      ).rows[0].id;
+      await save("因子", inserted, publishNow ? "已发布" : "待审核", {
+        title: `${carrier} · ${kind} (${variant})`,
+        rate: f.value,
+        unit: f.unit,
+        basis: `${f.validFrom} 至 ${f.validTo || "长期"}`,
+        note: f.note || "",
+      });
+      return;
+    }
+    if (op === "factor_status" && park) {
+      check(/^\d+$/.test(f.factorId || ""), "因子编号无效");
+      const action = f.action;
+      check(["approve", "retire", "draft"].includes(action), "无效的因子状态操作");
+      const nextStatus = action === "approve" ? "approved" : action === "retire" ? "retired" : "draft";
+      const updated = (
+        await c.query(
+          `update core.factor set status=$1, approved_by=case when $1='approved' then $2 else approved_by end, approved_at=case when $1='approved' then now() else approved_at end where factor_id=$3 returning factor_id::text id, energy_type_code carrier, factor_kind kind, value::text value, unit`,
+          [nextStatus, s.user, f.factorId],
+        )
+      ).rows[0];
+      check(updated, "未找到对应因子记录");
+      await save("因子", updated.id, action === "approve" ? "已发布" : action === "retire" ? "已停用" : "待审核", {
+        title: `#${updated.id} ${updated.carrier} · ${updated.kind}`,
+        rate: updated.value,
+        unit: updated.unit,
+      });
+      return;
+    }
     if (op === "target") {
       check(
         /^20\d\d$/.test(f.year) && positive(f.limitTce) && positive(f.limitCo2) && +f.limitTce > 0 && +f.limitCo2 > 0,

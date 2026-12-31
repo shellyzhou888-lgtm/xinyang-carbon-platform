@@ -13,12 +13,12 @@ import { ENERGY_YEARS, selectedYear } from "@/lib/workspace";
 import { logout } from "@/app/login/actions";
 
 const NAV = [
-  { href: "/", label: "总览", title: "园区运行总览", Icon: IconOverview, match: (p: string) => p === "/" },
-  { href: "/energy", label: "能源", title: "能源管理", Icon: IconEnergy, match: (p: string) => p.startsWith("/energy") },
-  { href: "/carbon", label: "碳排", title: "碳排管理", Icon: IconCarbon, match: (p: string) => p.startsWith("/carbon") },
-  { href: "/diagnosis", label: "诊断", title: "能碳综合诊断", Icon: IconDiagnosis, match: (p: string) => p.startsWith("/diagnosis") },
-  { href: "/enterprises", label: "名录", title: "企业与项目名录", Icon: IconDirectory, match: (p: string) => p.startsWith("/enterprises") },
-  { href: "/admin/data", label: "后台", title: "后台管理", Icon: IconAdmin, match: (p: string) => p.startsWith("/admin") },
+  { href: "/", label: "驾驶舱", title: "园区能碳驾驶舱", Icon: IconOverview, match: (p: string) => p === "/" },
+  { href: "/energy", label: "能源", title: "能源计量与监测管理", Icon: IconEnergy, match: (p: string) => p.startsWith("/energy") },
+  { href: "/carbon", label: "碳核算", title: "碳排放核算", Icon: IconCarbon, match: (p: string) => p.startsWith("/carbon") },
+  { href: "/diagnosis", label: "预警", title: "趋势预测与异常预警", Icon: IconDiagnosis, match: (p: string) => p.startsWith("/diagnosis") },
+  { href: "/enterprises", label: "档案", title: "企业能碳档案管理", Icon: IconDirectory, match: (p: string) => p.startsWith("/enterprises") },
+  { href: "/admin/data", label: "底座", title: "园区能碳数据底座与后台", Icon: IconAdmin, match: (p: string) => p.startsWith("/admin") },
 ];
 
 type Props={children:React.ReactNode;user:string;company?:boolean};
@@ -50,7 +50,7 @@ function Shell({ children, user,company }: Props) {
   };
   const chatButton = useRef<HTMLButtonElement>(null);
   const section=params.get("section")||(company?"home":"admin");
-  const nav=company?NAV.filter(n=>n.label!=="名录").map((n,i)=>({...n,label:i===4?"管理":n.label,title:["企业总览","企业能源","企业碳排","企业诊断","企业管理"][i],href:"/portal?section="+["home","energy","carbon","diagnosis","admin"][i]})):NAV;
+  const nav=company?NAV.filter(n=>n.href!=="/enterprises").map((n,i)=>({...n,label:["总览","能源","碳核算","预警","档案"][i],title:["企业能碳总览","能源计量与监测管理","碳排放核算","异常预警与整改","企业能碳档案管理"][i],href:"/portal?section="+["home","energy","carbon","diagnosis","admin"][i]})):NAV;
   const active=nav.find(n=>company?n.href.endsWith("="+section):path==="/portal"?section==="home"?n.href==="/":n.href.startsWith("/"+section):n.match(path));
   const screen = path === "/";
   useEffect(() => {

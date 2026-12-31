@@ -711,6 +711,7 @@ type ParsedItem = {
   fields: Record<string, string>;
   ready: boolean;
   warning?: string;
+  anomaly?: string;
 };
 
 type ParseResponse = {
@@ -926,7 +927,10 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
                           {res ? (
                             <span className={res.ok ? "ok" : "fail"}>{res.message}</span>
                           ) : item.ready ? (
-                            <span className="ok">可导入</span>
+                            <>
+                              <span className="ok">可导入</span>
+                              {item.anomaly && <small className="op-warn-inline">⚠ {item.anomaly}</small>}
+                            </>
                           ) : (
                             <span className="fail">{item.warning}</span>
                           )}
@@ -941,6 +945,217 @@ export function SmartImportPanel({ org, year, hint }: { org: string; year: numbe
         </div>
       )}
     </div>
+  );
+}
+
+export function ReadingFormFields({
+  meters,
+  meterStats,
+  year,
+  defaultMonth,
+  monthHints,
+}: {
+  meters: { ref: string; label: string; carrier: string }[];
+  meterStats: Record<string, { avg: number; last?: number; carrier: string }>;
+  year: number;
+  defaultMonth: string;
+  monthHints?: Record<string, string>;
+}) {
+  const [selectedRef, setSelectedRef] = useState(meters[0]?.ref ?? "");
+  const [quantity, setQuantity] = useState("");
+  const currentMeter = meters.find((m) => m.ref === selectedRef);
+  const stat = selectedRef ? meterStats[selectedRef] : undefined;
+
+  let anomaly = "";
+  const q = Number(quantity);
+  if (quantity !== "" && Number.isFinite(q)) {
+    const carrier = currentMeter?.carrier || stat?.carrier || "";
+    if (q === 0) {
+      anomaly = "异常数值提醒：本期表量为 0，请确认是否停产或表计停用。";
+    } else if (stat?.avg && stat.avg > 0) {
+      const ratio = q / stat.avg;
+      if (ratio > 1.5)
+        anomaly = `异常数值提醒：本期用量较该表历史月均（${Number(stat.avg.toFixed(2))}）偏高 ${Math.round((ratio - 1) * 100)}%，请核对读数与倍率（核实无误仍可提交）。`;
+      else if (ratio < 0.5)
+        anomaly = `异常数值提醒：本期用量较该表历史月均（${Number(stat.avg.toFixed(2))}）偏低 ${Math.round((1 - ratio) * 100)}%，请核对是否漏抄（核实无误仍可提交）。`;
+    }
+    if (!anomaly) {
+      const limit = carrier.startsWith("ELEC")
+        ? { max: 5_000_000, unit: "kWh" }
+        : carrier.startsWith("HEAT")
+          ? { max: 50_000, unit: "GJ" }
+          : carrier.includes("GAS") || carrier.startsWith("NG")
+            ? { max: 500_000, unit: "m³" }
+            : { max: 10_000, unit: "t" };
+      if (q > limit.max) {
+        anomaly = `异常数值提醒：输入数值超过常规单月阈值（${limit.max.toLocaleString()} ${limit.unit}），请核查单位是否误填。`;
+      }
+    }
+  }
+
+  return (
+    <>
+      <label>
+        表计
+        <select name="ref" required value={selectedRef} onChange={(e) => setSelectedRef(e.target.value)}>
+          {!meters.length && <option value="">请先在「表计档案」登记表计</option>}
+          {meters.map((m) => (
+            <option key={m.ref} value={m.ref}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <MonthSelect label="任务月份" year={year} defaultMonth={defaultMonth} hints={monthHints} />
+      <label>
+        本月表量（未乘倍率）
+        <input
+          type="number"
+          name="quantity"
+          required
+          step="any"
+          min={0}
+          value={quantity}
+          onChange={(e) => setQuantity(e.target.value)}
+          placeholder="请输入表计读数"
+          autoComplete="off"
+        />
+      </label>
+      <ChoiceField
+        name="note"
+        label="修正原因（首次选填）"
+        optional
+        options={["表计抄表复核修正", "供电 / 供气结算单调整", "表计倍率核对更正", "换表期初读数补录"]}
+      />
+      {anomaly && (
+        <div className="op-warn" role="alert">
+          ⚠ {anomaly}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function FactorCreateFields({
+  carriers,
+  sources,
+  year,
+}: {
+  carriers: { code: string; name: string; unit: string }[];
+  sources: { id: string; code: string; title: string; docNo: string }[];
+  year: number;
+}) {
+  const [sourceId, setSourceId] = useState(sources[0]?.id ?? "__new__");
+  const [period, setPeriod] = useState(String(year));
+  const [validFrom, setValidFrom] = useState(`${year}-01-01`);
+  const [validTo, setValidTo] = useState(`${year}-12-31`);
+
+  const handlePeriodChange = (val: string) => {
+    setPeriod(val);
+    if (val === "long") {
+      setValidFrom(`${year}-01-01`);
+      setValidTo("");
+    } else if (/^20\d\d$/.test(val)) {
+      setValidFrom(`${val}-01-01`);
+      setValidTo(`${val}-12-31`);
+    }
+  };
+
+  return (
+    <>
+      <label>
+        能源品种
+        <select name="carrier" required>
+          {carriers.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.name} · {c.unit}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        因子类型
+        <select name="factorKind" defaultValue="co2_per_unit">
+          <option value="co2_per_unit">单位活动 CO₂ 排放因子 (co2_per_unit)</option>
+          <option value="co2_per_tj">单位热值 CO₂ 排放因子 (co2_per_tj)</option>
+          <option value="std_coal">折标准煤系数 (std_coal)</option>
+          <option value="ncv">低位发热量 (ncv)</option>
+        </select>
+      </label>
+      <ChoiceField
+        name="variant"
+        label="适用口径"
+        defaultValue="henan"
+        options={[
+          { value: "henan", label: "河南省电网平均 (henan)" },
+          { value: "national_average", label: "全国电力平均 (national_average)" },
+          { value: "central_china", label: "华中区域电网 (central_china)" },
+          { value: "national_fossil", label: "全国化石能源电力 (national_fossil)" },
+          { value: "mee_guideline", label: "生态环境部核算指南 (mee_guideline)" },
+          { value: "default", label: "标准缺省口径 (default)" },
+        ]}
+      />
+      <label>
+        采用值
+        <input type="number" name="value" required step="any" min={0} placeholder="如：0.5897" autoComplete="off" />
+      </label>
+      <ChoiceField
+        name="unit"
+        label="因子单位"
+        defaultValue="kgCO2/kWh"
+        options={["kgCO2/kWh", "tCO2/GJ", "kgCO2/m3", "tCO2/t", "tCO2/TJ", "kgce/kWh", "kgce/m3", "kgce/kg"]}
+      />
+      <label>
+        适用年度（快捷填充）
+        <select value={period} onChange={(e) => handlePeriodChange(e.target.value)}>
+          {[year - 1, year, year + 1, year + 2].map((y) => (
+            <option key={y} value={String(y)}>
+              {y} 年度（{y}-01-01 至 {y}-12-31）
+            </option>
+          ))}
+          <option value="long">长期有效（自 {year}-01-01 起）</option>
+        </select>
+      </label>
+      <label>
+        生效日期
+        <input type="date" name="validFrom" required value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
+      </label>
+      <label>
+        失效日期（留空为长期）
+        <input type="date" name="validTo" value={validTo} onChange={(e) => setValidTo(e.target.value)} />
+      </label>
+      <label>
+        标准出处 / 官方公告
+        <select name="sourceId" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
+          {sources.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.docNo ? `${s.docNo} · ` : ""}
+              {s.title}
+            </option>
+          ))}
+          <option value="__new__">+ 新增年度官方公告出处…</option>
+        </select>
+      </label>
+      {sourceId === "__new__" && (
+        <>
+          <label>
+            新出处标题（官方公告全称）
+            <input name="sourceTitle" required maxLength={500} placeholder="如：生态环境部关于发布2024年电力二氧化碳排放因子的公告" />
+          </label>
+          <label>
+            文号（选填）
+            <input name="docNo" maxLength={120} placeholder="如：公告2026年第XX号" />
+          </label>
+        </>
+      )}
+      <label>
+        发布方式
+        <select name="publishNow" defaultValue="no">
+          <option value="no">保存为待审核（走发布流程）</option>
+          <option value="yes">直接批准发布（立即生效）</option>
+        </select>
+      </label>
+    </>
   );
 }
 

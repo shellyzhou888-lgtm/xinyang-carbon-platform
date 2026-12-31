@@ -8,6 +8,7 @@ import { formatNumber as fmt, ENERGY_YEARS } from "@/lib/workspace";
 import {
   AccessMode,
   ChoiceField,
+  FactorCreateFields,
   Form,
   GasFields,
   MonthSelect,
@@ -15,6 +16,7 @@ import {
   PasswordNotice,
   Print,
   ProcessFields,
+  ReadingFormFields,
   ReadingUploadField,
   RulePartsField,
   SmartImportPanel,
@@ -24,25 +26,25 @@ import "./portal.css";
 
 const tabs: Record<string, string> = {
   flow: "能流网络",
-  home: "企业总览",
-  analysis: "用能分析",
-  input: "能源填报",
+  home: "企业能碳总览",
+  analysis: "用能与能源结构",
+  input: "采集管理与填报",
   meter: "表计档案",
   rule: "分摊规则",
-  review: "采集与修正",
-  emission: "排放分析",
-  process: "工艺排放",
-  source: "排放源与边界",
-  calc: "核算任务",
-  factor: "因子库",
-  project: "减排项目",
-  alert: "预警处置",
-  profile: "企业档案",
+  review: "补录修正与审核",
+  emission: "范围一/二排放分析",
+  process: "工艺与非CO₂排放",
+  source: "排放源与边界管理",
+  calc: "核算任务与结果追溯",
+  factor: "排放因子库",
+  project: "减排项目展示",
+  alert: "异常预警与处置",
+  profile: "企业能碳档案",
   task: "填报任务",
   account: "企业账号",
   report: "报表中心",
   history: "操作记录",
-  brief: "园区动态",
+  brief: "园区能碳驾驶舱",
 };
 const labels: Record<string, string> = {
   limitTce: "年度能耗 tce",
@@ -239,7 +241,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
   const section = Object.hasOwn(sections, p.section) ? p.section : park ? "admin" : "home";
   const options = sections[section],
     tab = options.includes(p.tab) ? p.tab : options[0];
-  const { companies, entries, accounts, carriers, factors } = data;
+  const { companies, entries, accounts, carriers, factors, factorSources } = data;
   const org = s.org || preview || companies.find((o) => o.code === p.org)?.code || "";
   const company = companies.find((o) => o.code === org);
   const name = (code: string) => companies.find((o) => o.code === code)?.name ?? code;
@@ -381,6 +383,24 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
       .sort()
       .reverse()
       .find((m) => !calcTasks.some((t) => t.ref === m)) || defaultMonth;
+  const readingSums = new Map<string, { sum: number; count: number; last: number; carrier: string }>();
+  for (const d of list("读数")) {
+    const meterRef = d.ref.includes("/") ? d.ref.slice(d.ref.indexOf("/") + 1) : d.ref;
+    const val = Number(d.body.reading || d.body.quantity);
+    if (Number.isFinite(val) && val > 0) {
+      const prev = readingSums.get(meterRef) ?? { sum: 0, count: 0, last: val, carrier: d.body.carrier || "" };
+      prev.sum += val;
+      prev.count += 1;
+      readingSums.set(meterRef, prev);
+    }
+  }
+  const meterStats: Record<string, { avg: number; last: number; carrier: string }> = {};
+  for (const [ref, st] of readingSums) meterStats[ref] = { avg: st.sum / st.count, last: st.last, carrier: st.carrier };
+  const meterChoices = meters.map((m) => ({
+    ref: m.ref,
+    carrier: m.body.carrier || "",
+    label: `${m.ref} · ${m.body.title} / ${m.body.gjPerTon ? "t 蒸汽" : carriers.find((c) => c.code === m.body.carrier)?.unit || ""}`,
+  }));
   const needOrg = <p className="op-empty">请在上方筛选一家企业后办理。</p>;
   const panel = (title: string, content: React.ReactNode, hint?: string) => (
     <Panel title={title} subtitle={hint}>
@@ -889,27 +909,21 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
               <SmartImportPanel org={org} year={year} />,
             )}
             {panel(
-              "填报与修正",
+              "采集管理与补录修正（含超阈值异常数值提醒）",
               <Form org={org} op="reading" label="提交审核">
-                {meter}
-                <MonthSelect label="任务月份" year={year} defaultMonth={defaultInputMonth} hints={inputMonthHints} />
-                <Field name="quantity" type="number" label="本月表量（未乘倍率）" placeholder="请输入表计读数" />
-                <ChoiceField
-                  name="note"
-                  label="修正原因（首次选填）"
-                  optional
-                  options={[
-                    "表计抄表复核修正",
-                    "供电 / 供气结算单调整",
-                    "表计倍率核对更正",
-                    "换表期初读数补录",
-                  ]}
+                <ReadingFormFields
+                  meters={meterChoices}
+                  meterStats={meterStats}
+                  year={year}
+                  defaultMonth={defaultInputMonth}
+                  monthHints={inputMonthHints}
                 />
               </Form>,
-              "同一表号及月份再次提交即为修正。分表只参与对账，不重复计入企业能耗。",
+              "同一表号及月份再次提交即为补录修正。系统自动执行简易超阈值校验（0 值、较历史月均波动超 50% 或超品种单月阈值时提醒复核，核实无误仍可提交）。",
             )}
             <Panel
-              title="批量填报"
+              title="批量填报（Excel 模板上传）"
+              subtitle="支持下载平台标准模板填写后上传，或直接选用内置【模拟档案】；系统校验表号、月份并按批次留痕。"
               action={
                 <a className="more-link" href={"/api/portal?type=template&year=" + year}>
                   下载 Excel 模板
@@ -1016,18 +1030,67 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
           </>
         )}
         {tab === "factor" && (
-          <Panel title="已批准因子" subtitle="沿用园区核算引擎的因子选择、单位换算与版本规则。">
-            <Table
-              heads={["编号", "能源", "类型 / 口径", "采用值", "单位", "来源", "有效期"]}
-              rows={factors.map((f) => [f.id, f.name, f.kind + " / " + f.variant, f.value, f.unit, f.source, f.valid])}
-            />
-          </Panel>
+          <>
+            {park && (
+              <Panel
+                title="新增 / 年度更新排放因子"
+                subtitle="依据生态环境部、国家统计局及国家发改委年度官方公告维护因子版本。历史年度保留原版本追溯，新年度因子批准发布后自动参与对应生效期的正式核算。"
+              >
+                <Form org="XYEDZ" op="factor_create" label="保存因子">
+                  <FactorCreateFields carriers={carriers} sources={factorSources} year={year} />
+                </Form>
+              </Panel>
+            )}
+            <Panel
+              title="排放因子库"
+              subtitle="已内置 2021–2023 年生态环境部电力排放因子（含河南省省级与全国化石能源口径）、GB/T 2589 折标系数及发改环资〔2025〕910 号热力因子，支持按年度动态更新与发布审核。"
+            >
+              <Table
+                heads={
+                  park
+                    ? ["编号", "状态", "能源", "类型 / 口径", "采用值", "单位", "来源", "有效期", "发布管理"]
+                    : ["编号", "能源", "类型 / 口径", "采用值", "单位", "来源", "有效期"]
+                }
+                rows={factors.map((f) => {
+                  const statusLabel = f.status === "approved" ? "已发布" : f.status === "retired" ? "已停用" : "待审核";
+                  const base = [f.id, f.name, f.kind + " / " + f.variant, f.value, f.unit, f.source, f.valid];
+                  if (!park) return base;
+                  return [
+                    f.id,
+                    <span className="chip" key="st">
+                      {statusLabel}
+                    </span>,
+                    f.name,
+                    f.kind + " / " + f.variant,
+                    f.value,
+                    f.unit,
+                    f.source,
+                    f.valid,
+                    <div className="op-actions" key="act">
+                      {f.status !== "approved" && (
+                        <Form org="XYEDZ" op="factor_status" label="批准发布">
+                          <input type="hidden" name="factorId" value={f.id} />
+                          <input type="hidden" name="action" value="approve" />
+                        </Form>
+                      )}
+                      {f.status !== "retired" && (
+                        <Form org="XYEDZ" op="factor_status" label="停用">
+                          <input type="hidden" name="factorId" value={f.id} />
+                          <input type="hidden" name="action" value="retire" />
+                        </Form>
+                      )}
+                    </div>,
+                  ];
+                })}
+              />
+            </Panel>
+          </>
         )}
         {tab === "profile" && (
           <>
             {org.startsWith("DIR_")&&<p role="status">尚未关联核算对象，可先维护企业档案。园区核实核算边界前不汇入园区统计。</p>}
             {panel(
-              "基础与碳管理信息",
+              "企业基础信息与碳管理信息",
               <Form org={org} op="profile" label={park ? "确认档案" : "提交审核"}>
                 <Field name="credit" label="统一社会信用代码" value={record?.credit || company?.credit_code} />
                 <Field name="address" label="企业地址" value={record?.address || company?.address} />

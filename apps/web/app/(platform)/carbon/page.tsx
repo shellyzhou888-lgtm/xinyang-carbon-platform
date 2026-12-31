@@ -49,10 +49,10 @@ export default async function Carbon({ searchParams }: { searchParams: Promise<{
   const structure = (list: typeof detail) => (list?.carbonStructure || []).map((item) => ({ name: item.name, value: item.co2_t }));
   const parkAsset = asset?.rows.find((item) => item.node_code === "XYEDZ" && item.year === year);
   const link = ([key, label]: readonly [string, string]) => ({ key, label, href: `/carbon?year=${year}${key === "analysis" ? "" : `&tab=${key}`}` });
-  const tabs = <BusinessNavigation id="carbon" active={tab} items={[...TABS.map(link), {key:"calc",label:"碳排核算",href:`/portal?section=carbon&tab=calc&year=${year}`}]} />;
+  const tabs = <BusinessNavigation id="carbon" active={tab} items={[...TABS.map(link), {key:"calc",label:"核算任务与因子库",href:`/portal?section=carbon&tab=factor&year=${year}`}]} />;
 
   return <div className={`analysis-workspace ${tab === "product" ? "product-workspace" : "screen-board"} tone-carbon`}>
-    <PageHeading eyebrow={`CARBON MANAGEMENT · ${year} 年度`} title="碳排管理" description={tab === "targets" ? "指标目标 → 企业减排措施及预计减排量 → 情景路线图。" : "先看排放构成与企业贡献，再看减排目标和改善方向。"}><MoreLink href={`/portal?section=carbon&tab=project&year=${year}`}> 减排项目</MoreLink><MoreLink href={`/portal?section=carbon&tab=report&year=${year}`}> 碳排报表</MoreLink>
+    <PageHeading eyebrow={`CARBON ACCOUNTING · ${year} 年度`} title="碳排放核算" description={tab === "targets" ? "指标目标 → 企业减排措施及预计减排量 → 情景路线图。" : "范围一/范围二核算、排放构成与企业贡献、排放因子库与减排项目。"}><MoreLink href={`/portal?section=carbon&tab=factor&year=${year}`}> 排放因子库</MoreLink><MoreLink href={`/portal?section=carbon&tab=project&year=${year}`}> 减排项目展示</MoreLink><MoreLink href={`/portal?section=carbon&tab=report&year=${year}`}> 报表中心</MoreLink>
       <details className="rules"><summary>核算规则与边界</summary><div>
         <h3>园区能源活动核算</h3>
         <p>采用 GIP_2026 口径，按发改环资〔2025〕910号附件4计算；电力、热力按净受入处理，燃料以活动量及对应因子核算，原料用途与燃料用途分别处理。</p>
