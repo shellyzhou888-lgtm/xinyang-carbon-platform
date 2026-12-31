@@ -32,10 +32,10 @@ const tabs: Record<string, string> = {
   meter: "表计档案",
   rule: "分摊规则",
   review: "补录修正与审核",
-  emission: "范围一/二排放分析",
+  emission: "范围一/范围二核算",
   process: "工艺与非CO₂排放",
   source: "排放源与边界管理",
-  calc: "核算任务与结果追溯",
+  calc: "核算任务流程与结果追溯",
   factor: "排放因子库",
   project: "减排项目展示",
   alert: "异常预警与处置",
@@ -1263,7 +1263,7 @@ export default async function Portal({ searchParams }: { searchParams: Promise<R
         {tab === "report" && (
           <>
             {!archived && (
-              <Panel title="生成年度报告" action={energyLinks}>
+              <Panel title={park ? "能耗/碳排报表 · 园区综合报告生成" : "能耗/碳排报表与综合报告生成"} action={energyLinks}>
                 <Form op="report" org={org || "XYEDZ"} label="生成并归档">
                   <input type="hidden" name="year" value={year} />
                   <label>

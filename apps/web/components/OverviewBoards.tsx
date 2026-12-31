@@ -55,7 +55,7 @@ export function EnergyBrief({ year, total, previous, months, structure, leaders 
   const sum = structure.reduce((a, row) => a + row.value, 0);
   const top = leaders[0]?.value || 1;
   return <section className="brief tone-energy" aria-label="能源">
-    <div className="float-head"><span className="brief-tag energy">能源</span><a className="more-link" href={`/energy?year=${year}`}>能源管理</a></div>
+    <div className="float-head"><span className="brief-tag energy">能源结构</span><a className="more-link" href={`/energy?year=${year}`}>能源计量与监测管理</a></div>
     <div className="brief-figure"><span>综合能耗</span><strong><CountUp value={total} digits={0} /><small>tce</small></strong><Delta value={change(total, previous)} /></div>
     {months.some((v) => v != null) && <Sparkline values={months} color="#2ee8a5" label={`${year}年月度综合能耗`} />}
     <div className="mini-bars">{structure.slice(0, 3).map((row) => <div key={row.name}><span>{row.name}</span><b className="num">{fmt(sum ? row.value / sum * 100 : 0, 1)}%</b><i><em style={{ width: `${sum ? row.value / sum * 100 : 0}%` }} /></i></div>)}</div>
@@ -69,7 +69,7 @@ export function EnergyBrief({ year, total, previous, months, structure, leaders 
 export function CarbonBrief({ year, total, previous, months, intensity, intensityPrev, perEnergy, structure }: { year: number; total: number | null | undefined; previous: number | null | undefined; months: (number | null)[]; intensity: number | null; intensityPrev: number | null; perEnergy: number | null; structure: { name: string; value: number }[] }) {
   const sum = structure.reduce((a, row) => a + row.value, 0);
   return <section className="brief tone-carbon" aria-label="碳排放">
-    <div className="float-head"><span className="brief-tag carbon">碳排</span><a className="more-link" href={`/carbon?year=${year}`}>碳排管理</a></div>
+    <div className="float-head"><span className="brief-tag carbon">碳排放核算</span><a className="more-link" href={`/carbon?year=${year}`}>范围一/范围二核算</a></div>
     <div className="brief-figure"><span>二氧化碳排放</span><strong><CountUp value={total} digits={0} /><small>tCO₂</small></strong><Delta value={change(total, previous)} /></div>
     {months.some((v) => v != null) && <Sparkline values={months} color="#ffab3d" label={`${year}年月度碳排放`} />}
     <div className="brief-pair">
@@ -123,7 +123,7 @@ export function EmitterRanking({ total, rows, year }: { total: number | null | u
   const reduce = useReducedMotion();
   const top3 = rows.slice(0, 3).reduce((a, row) => a + row.value, 0);
   return <section className="brief tone-carbon" aria-label="重点排放企业排名">
-    <div className="float-head"><span className="brief-tag carbon">重点排放企业</span>{total ? <span className="count-pill carbon">前三占 {fmt(top3 / total * 100, 1)}%</span> : null}</div>
+    <div className="float-head"><span className="brief-tag carbon">企业排名</span>{total ? <span className="count-pill carbon">前三占 {fmt(top3 / total * 100, 1)}%</span> : null}</div>
     <ol className="emitter-list">{rows.slice(0, 5).map((row, index) => {
       const yoy = change(row.value, row.previous);
       const share = total ? row.value / total * 100 : 0;

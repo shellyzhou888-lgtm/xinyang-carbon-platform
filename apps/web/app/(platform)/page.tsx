@@ -66,12 +66,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ y
   const projects=brief?.filter(r=>r.kind==="项目")??[];
   return <div className="overview-screen">
     <details className="park-updates glass">
-      <summary>运行动态　{alerts.length?"有待处理预警":"趋势与项目"}</summary>
+      <summary>园区总览 · {alerts.length ? "异常预警与趋势" : "趋势预测与项目"}</summary>
       <div><Link href={`/diagnosis?tab=effect&year=${year}`}>趋势预测 →</Link>
        {forecast?.length?forecast:<p>暂无可用预测</p>}
        <Link href={`/portal?section=diagnosis&tab=alert&year=${year}`}>异常预警 →</Link>
        {alerts.length?alerts.slice(0,3).map((a,i)=><p key={i}>{a}</p>):<p>{brief?"暂无待处理预警":"业务库未连接"}</p>}
-       <Link href={`/portal?section=carbon&tab=project&year=${year}`}>减排项目 →</Link>
+       <Link href={`/portal?section=carbon&tab=project&year=${year}`}>减排项目展示 →</Link>
        {projects.length?projects.slice(0,3).map((r,i)=><p key={i}>{r.name} · {r.title} · {r.note} · 预计 {r.expected} tCO₂</p>):<p>{brief?"暂无已审核项目":"项目记录暂不可用"}</p>}
       </div>
     </details>
